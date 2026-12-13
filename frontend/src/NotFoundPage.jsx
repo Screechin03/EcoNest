@@ -1,51 +1,27 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
-import { FaHome, FaSearch, FaPhone } from 'react-icons/fa';
+import { Link, useNavigate } from 'react-router-dom';
+import { FiHome, FiArrowLeft } from 'react-icons/fi';
+import AskBar from './components/AskBar';
+import Seo from './components/Seo';
 
 const NotFoundPage = () => {
+    const navigate = useNavigate();
     return (
-        <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
-            <div className="max-w-lg w-full text-center">
-                <div className="mb-8">
-                    <h1 className="text-9xl font-bold text-gray-200">404</h1>
-                    <div className="relative">
-                        <div className="absolute inset-0 flex items-center justify-center">
-                            <h2 className="text-2xl font-bold text-gray-800">Page Not Found</h2>
-                        </div>
-                    </div>
+        <main className="grid min-h-[80vh] place-items-center px-4 pb-16 pt-32">
+            <Seo title="Page not found" noindex />
+            <div className="w-full max-w-xl text-center animate-fade-up">
+                <p className="font-display text-[8rem] font-semibold leading-none text-forest-100">404</p>
+                <h1 className="-mt-6 font-display text-3xl font-semibold sm:text-4xl">This path is overgrown.</h1>
+                <p className="mt-3 text-ink-soft">The page you’re looking for doesn’t exist or has moved. Tell Nest what you need instead:</p>
+                <div className="mt-8">
+                    <AskBar size="md" onSubmit={(q) => navigate(`/concierge?q=${encodeURIComponent(q)}`)} />
                 </div>
-
-                <p className="text-gray-600 mb-8">
-                    The page you're looking for doesn't exist or has been moved.
-                </p>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <Link
-                        to="/"
-                        className="flex flex-col items-center p-4 bg-white rounded-lg shadow-md hover:shadow-lg transition-all"
-                    >
-                        <FaHome className="text-green-500 text-3xl mb-2" />
-                        <span className="text-gray-800 font-medium">Go Home</span>
-                    </Link>
-
-                    <Link
-                        to="/bookings"
-                        className="flex flex-col items-center p-4 bg-white rounded-lg shadow-md hover:shadow-lg transition-all"
-                    >
-                        <FaSearch className="text-blue-500 text-3xl mb-2" />
-                        <span className="text-gray-800 font-medium">Search Properties</span>
-                    </Link>
-
-                    <Link
-                        to="/contact"
-                        className="flex flex-col items-center p-4 bg-white rounded-lg shadow-md hover:shadow-lg transition-all"
-                    >
-                        <FaPhone className="text-orange-500 text-3xl mb-2" />
-                        <span className="text-gray-800 font-medium">Contact Us</span>
-                    </Link>
+                <div className="mt-8 flex justify-center gap-3">
+                    <button onClick={() => navigate(-1)} className="btn-secondary"><FiArrowLeft /> Go back</button>
+                    <Link to="/" className="btn-primary"><FiHome /> Home</Link>
                 </div>
             </div>
-        </div>
+        </main>
     );
 };
 

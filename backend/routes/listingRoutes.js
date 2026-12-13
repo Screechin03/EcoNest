@@ -1,4 +1,5 @@
 import express from 'express';
+import { listingChanged } from '../services/events/inventory.js';
 import listingSchema from '../models/listingModel.js';
 import authMiddleware from '../middleware/authMiddleware.js';
 import ownerMiddleware from '../middleware/ownerMiddleware.js';
@@ -6,6 +7,17 @@ import { body, validationResult } from 'express-validator';
 import multer from 'multer';
 import { v2 as cloudinary } from 'cloudinary';
 import { CloudinaryStorage } from 'multer-storage-cloudinary';
+import bookingSchema from '../models/bookingModel.js';
+import { markIndexDirty, getIndex } from '../services/search/searchIndex.js';
+import { apiCache } from '../lib/cache.js';
+
+// Any write to listings changes stats, search results, insights and the sitemap.
+function onListingsChanged(listingId) {
+    markIndexDirty();
+    apiCache.invalidate('http:/api/stats');
+    apiCache.invalidate('seo:');
+    if (listingId) apiCache.invalidate(`insights:${listingId}`);
+}
 
 cloudinary.config({
     cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -45,12 +57,16 @@ router.post(
             const images = req.files ? req.files.map(file => file.path) : [];
             console.log(req.files);
 
+            // Server-managed fields can't be set by the client
+            const { isPopular, bookingVersion, owner, _id, createdAt, updatedAt, ...fields } = req.body;
             const listing = new listingSchema({
-                ...req.body,
+                ...fields,
                 images,
                 owner: req.user.id,
             });
             await listing.save();
+            onListingsChanged(listing._id);
+            await listingChanged(listing, 'created');
             res.status(201).json(listing);
         } catch (err) {
             next(err);
@@ -102,8 +118,15 @@ router.get('/popular', async (req, res, next) => {
         const total = await listingSchema.countDocuments({ isPopular: true });
         const totalPages = Math.ceil(total / parseInt(limit));
 
+        // Enrich with rating + Eco Score from the in-memory search index (no extra DB queries)
+        const index = await getIndex().catch(() => null);
+        const enriched = listings.map((l) => {
+            const doc = index?.byId.get(String(l._id));
+            return { ...l.toObject(), rating: doc?.rating ?? null, reviewCount: doc?.reviewCount ?? 0, ecoScore: doc?.ecoScore ?? null };
+        });
+
         res.json({
-            listings,
+            listings: enriched,
             pagination: {
                 currentPage: parseInt(page),
                 totalPages,
@@ -149,25 +172,20 @@ router.get('/availability', async (req, res, next) => {
             })));
         }
 
-        // Check booking status for each listing within the date range
-        const bookingSchema = (await import('../models/bookingModel.js')).default;
+        // One query for every overlapping booking across all candidate listings
+        // (previously one query per listing: an N+1 pattern).
+        const overlapping = await bookingSchema.distinct('listing', {
+            listing: { $in: listings.map((l) => l._id) },
+            status: { $in: ['pending', 'confirmed'] }, // Only active bookings
+            startDate: { $lt: new Date(endDate) },
+            endDate: { $gt: new Date(startDate) },
+        });
+        const booked = new Set(overlapping.map(String));
 
-        const listingsWithAvailability = await Promise.all(
-            listings.map(async (listing) => {
-                const overlappingBooking = await bookingSchema.findOne({
-                    listing: listing._id,
-                    status: { $in: ['pending', 'confirmed'] }, // Only active bookings
-                    $or: [
-                        { startDate: { $lt: endDate }, endDate: { $gt: startDate } }
-                    ]
-                });
-
-                return {
-                    ...listing.toObject(),
-                    isBooked: !!overlappingBooking
-                };
-            })
-        );
+        const listingsWithAvailability = listings.map((listing) => ({
+            ...listing.toObject(),
+            isBooked: booked.has(String(listing._id)),
+        }));
 
         res.json(listingsWithAvailability);
     } catch (err) {
@@ -178,7 +196,7 @@ router.get('/availability', async (req, res, next) => {
 router.get('/:id', async (req, res, next) => {
     try {
         const listing = await listingSchema.findById(req.params.id).populate('owner', 'name email');
-        if (!listing) return res.status(404).json({ error: 'listingSchema not found' });
+        if (!listing) return res.status(404).json({ error: 'Listing not found' });
         res.json(listing);
     } catch (err) {
         next(err);
@@ -212,6 +230,7 @@ router.get('/host/:hostId', async (req, res, next) => {
 router.put(
     '/:id',
     authMiddleware,
+    ownerMiddleware, // only the owner may edit a listing
     [
         body('title').optional().notEmpty(),
         body('price').optional().isNumeric(),
@@ -224,8 +243,15 @@ router.put(
         if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
         try {
-            const listing = await listingSchema.findByIdAndUpdate(req.params.id, req.body, { new: true });
-            if (!listing) return res.status(404).json({ error: 'listingSchema not found' });
+            const { owner, _id, createdAt, updatedAt, isPopular, bookingVersion, ...updates } = req.body; // server-managed fields stay server-managed
+            const before = await listingSchema.findById(req.params.id).select('price beds coLiving').lean();
+            const listing = await listingSchema.findByIdAndUpdate(req.params.id, updates, { new: true, runValidators: true });
+            if (!listing) return res.status(404).json({ error: 'Listing not found' });
+            onListingsChanged(listing._id);
+            // Cheaper, more rooms, or newly co-living: guests on Stay Radar may now match
+            if (before && (listing.price < before.price || listing.beds > before.beds || (listing.coLiving?.enabled && !before.coLiving?.enabled))) {
+                await listingChanged(listing, 'updated');
+            }
             res.json(listing);
         } catch (err) {
             next(err);
@@ -234,11 +260,12 @@ router.put(
 );
 
 // Delete a listing
-router.delete('/:id', authMiddleware, async (req, res, next) => {
+router.delete('/:id', authMiddleware, ownerMiddleware, async (req, res, next) => {
     try {
         const listing = await listingSchema.findByIdAndDelete(req.params.id);
-        if (!listing) return res.status(404).json({ error: 'listingSchema not found' });
-        res.json({ message: 'listingSchema deleted' });
+        if (!listing) return res.status(404).json({ error: 'Listing not found' });
+        onListingsChanged(listing._id);
+        res.json({ message: 'Listing deleted' });
     } catch (err) {
         next(err);
     }

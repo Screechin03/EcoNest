@@ -1,0 +1,157 @@
+# Boulevard architecture
+
+How the platform works, what makes it different, and the system-design decisions behind it.
+
+```
+                ┌──────────────────────── React 19 + Vite (static) ────────────────────────┐
+                │ Home · Concierge (search | agent) · Property (insights, co-living, Q&A)  │
+                │ Checkout · Sign in (email code | password) · Daily photo carousel        │
+                └───────────────┬──────────────────────────────────────────────────────────┘
+                                │ JSON over HTTPS (X-Request-Id on every response)
+┌───────────────────────────────▼──────────────────── Express 5 API ─────────────────────────────┐
+│ requestContext → helmet → compression → CORS → rate limits → DB-ready guard → routes         │
+│                                                                                              │
+│  /api/ai/agent ──► agent loop ──► tools: search · details · availability · hold              │
+│  /api/ai/concierge ─► RAG: query parser → BM25F index → hybrid re-rank → grounded answer      │
+│  /api/bookings ──► inventory service (room-level holds, optimistic concurrency)               │
+│  /api/auth/otp ──► OTP service ──► email outbox                                               │
+│  /api/insights · /api/media · /api/seo · /api/health                                          │
+│                                                                                              │
+│  in-process: LRU+TTL caches · search index (stale-while-revalidate) · circuit breaker        │
+│              mail worker (inline mode) · cron (hold cleanup, daily heartbeat)                 │
+└──────────────┬───────────────────────────────────────────────┬───────────────────────────────┘
+               │                                               │
+        MongoDB Atlas  ◄──── outbox (EmailJob) ────►  Mailer service (optional, workers/mailer.js)
+               ▲
+               └──── event log (InventoryEvent) ──►  Stay Radar service (optional, workers/radar.js)
+               ▲                                               │ nodemailer → SMTP / Gmail / Ethereal
+               │
+   GitHub Action heartbeat (1st and 15th of each month): writes to Mongo + pings /api/health/heartbeat
+```
+
+## 1. Keep-alive heartbeat (why the last deploy failed)
+
+Free Atlas clusters pause after a stretch with no activity, and a Render deploy then fails its health check. The fix has three layers:
+
+| Layer | What it does | Where |
+|---|---|---|
+| GitHub Action, twice a month | Connects **directly to Atlas** and writes a `Heartbeat` document, so the cluster stays active even if the API is asleep. Then POSTs `/api/health/heartbeat` to wake Render. Re-enables its own schedule, because GitHub turns off scheduled workflows in repos inactive for 60 days. | `.github/workflows/heartbeat.yml`, `backend/scripts/heartbeat.js` |
+| Daily in-process cron | One beat a day while the server is awake. | `backend/index.js` |
+| Resilient boot | The API starts even when the DB is down: it retries with backoff and answers `503 warming up` instead of crashing. The Render health check uses liveness (`/api/health`). | `backend/config/db.js` |
+
+**Setup:** in GitHub → Settings → Secrets and variables → Actions, add `MONGODB_URI` and `HEARTBEAT_TOKEN`. Optionally add the variable `API_BASE_URL`. Set the same `HEARTBEAT_TOKEN` on Render. If the cluster is already paused, resume it once in the Atlas UI. Run the workflow manually ("Run workflow") to check it.
+
+## 2. Booking agent ("Plan & book for me")
+
+A multi-step, tool-using agent. Say "book a quiet stay in Delhi under ₹8k from 20 to 23 Dec" and it searches, checks dates, prices the stay and **holds** it.
+
+- **Tools** (`services/ai/agentTools.js`): `search_stays`, `get_stay_details`, `check_availability`, `hold_booking`. The UI renders each tool's `card` (stay list, hold card) and shows a "What Nest did" trace.
+- **Human in the loop:** the agent can only *hold*. It cannot pay. The guest reviews and pays on `/checkout/:id`, and the same link is emailed. Holds cost nothing and expire on their own.
+- **Two planners, one toolset:**
+  - With `ANTHROPIC_API_KEY`: a Claude tool loop (`claude-opus-5-5`, Messages API, manual loop, at most 8 steps). Responses are echoed back unchanged, and server-side refusal fallback is on. It uses the same circuit breaker as the concierge.
+  - Without a key, or when the breaker is open: a deterministic planner that parses dates ("next weekend", "5–8 jan", "for 3 nights"), budget, city and "single room", and handles follow-ups like "book the second one".
+- **Sessions** live in Mongo (`AgentSession`, 24 h TTL) and are bound to the user who started them.
+- **Safety:** tool results (host descriptions, reviews) are marked as data, not instructions. Per-user rate limit. Only signed-in guest accounts can hold.
+
+## 3. Co-living: book one room of a home *(not offered by Airbnb)*
+
+Hosts of 2+ bedroom homes can let guests book **individual rooms**, and the other rooms stay bookable by other guests.
+
+- **Inventory model:** a home has `beds` rooms. An entire-home booking takes all of them; a room booking takes N. For a date range, free rooms = total minus the busiest night's usage (`minFreeRooms`). Entire-home and room bookings block each other correctly.
+- **Housemate vibes:** guests can tag themselves ("Early riser", "Works from home"…). Others see them **anonymously** and get a vibe-match score before booking.
+- Turn it on for existing 3+ bedroom homes with `npm run coliving:enable -- --dry-run` (drop `--dry-run` to apply).
+
+## 4. Holds and double-booking protection
+
+- Creating a booking places a **hold** (`pending` + `holdExpiresAt`, 15 min). Holds count against inventory, so two people paying at once can't both get the last room. A janitor job releases expired holds every minute, after a 5-minute grace period for payments in flight, and publishes an event for each release so Stay Radar can pass the dates on.
+- **Optimistic concurrency control:** read `listing.bookingVersion` → check capacity → insert the hold → compare-and-swap the version. If someone else got there first, undo and retry. No multi-document transactions are needed. In a test, 5 concurrent requests for 2 free rooms gave exactly 2 successes and 3 clean `409`s.
+- If a hold lapsed before payment, confirmation re-checks capacity before accepting.
+
+## 5. Payments
+
+- `POST /api/bookings/:id/checkout` creates the Razorpay order **on the server**, priced from server-side bookings. The old flow trusted a client-sent amount.
+- Confirmation requires Razorpay's HMAC signature (`order_id|payment_id`), checks the order belongs to the booking, and is idempotent.
+- `PAYMENTS_MODE=simulate` (refused when `NODE_ENV=production`) runs the whole flow locally without keys.
+
+## 6. Email: transactional outbox and mailer service
+
+- API code calls `sendEmail` / `enqueueEmail`, which **writes a job to Mongo** (`EmailJob`). It never talks to SMTP in the request path, so a mail outage can't fail a booking (it used to).
+- A worker leases jobs atomically (`findOneAndUpdate` + lease timeout, safe with several workers), sends via nodemailer, and retries with exponential backoff and jitter (30 s → 1 h, 5 attempts, then `dead`).
+- `dedupeKey` makes sends idempotent: a replayed confirmation never emails twice.
+- OTP email bodies are scrubbed from the outbox once sent.
+- **Deployment modes:** `MAIL_WORKER=inline` (default; the API process delivers) or run `npm run mailer` as a **separate service** with `MAIL_WORKER=external` on the API. The mailer exposes `GET /health`.
+- **Transports:** `SMTP_URL` > `SMTP_HOST`… > Gmail (`EMAIL_USER` + app password). In development with none set, it uses an Ethereal test inbox, and preview links appear in the logs.
+- **Check it:** `npm run mail:test -- you@example.com` (SMTP verify + one real send), and `GET /api/health/mail` (queue depth, last error).
+
+## 7. Email-code (OTP) sign-in
+
+- `POST /api/auth/otp/request` sends a 6-digit code (`crypto.randomInt`). Only an HMAC of it is stored, with a 10 min TTL, a 60 s resend cooldown and a send cap. The response is identical whether or not the account exists, so accounts can't be enumerated.
+- `POST /api/auth/otp/verify` compares in constant time, allows 5 attempts and then locks, and codes are single-use. New emails get an account on the spot (passwordless sign-up), marked `emailVerified`.
+
+## 8. RAG concierge and insights
+
+- **Retrieval:** natural-language query parser (budget, bedrooms, guests, city, intents) → BM25F index over listings and guest reviews with field weights and synonym expansion → hybrid re-rank (relevance, rating, Eco Score, value) → filter relaxation ladder.
+- **Generation:** grounded answer with `[n]` citations. Falls back to a retrieval-only answer.
+- **Insights:** guest-verified Eco Score, Fair Price Index, Stay Footprint, Review Pulse, "Ask the reviews".
+
+## 9. Other system-design pieces
+
+LRU+TTL cache with single-flight coalescing · token-bucket rate limiting (`RateLimit-*`, `Retry-After`) · circuit breaker · structured JSON logs with request IDs · p50/p95/p99 per route (`/api/health/metrics`) · liveness vs readiness · graceful SIGTERM shutdown · MongoDB indexes for hot paths · N+1 removal · route-level code splitting.
+
+## 10. SEO
+
+Per-page `<title>`/meta/canonical/OG via `<Seo>`, JSON-LD (WebSite SearchAction, Organization, VacationRental), `robots.txt`, a dynamic sitemap (`/api/seo/sitemap.xml`, also written into `dist/` at build), font preconnect, and a JPEG hero.
+
+## 11. Sign-in photo carousel
+
+`GET /api/media/auth-images` returns a new set each day (UTC), the same for everyone, cached until midnight. It uses Unsplash with photographer credit when `UNSPLASH_ACCESS_KEY` is set, and otherwise shows real Boulevard stays linked to their pages. The carousel crossfades, pauses on hover/focus, and doesn't autoplay with reduced motion.
+
+## 12. Stay Radar: the waitlist microservice *(not offered by Airbnb or OYO)*
+
+**The problem.** On Airbnb or OYO, a sold-out stay is a dead end. When someone cancels, the room goes back on sale silently and whoever happens to refresh first gets it. Guests who wanted it most never hear about it.
+
+**What Stay Radar does.** A guest joins a waitlist for a stay, or for *any* stay in a city under a budget, with flexible dates (± up to 3 days). The moment inventory frees up, Radar finds the guest who has waited longest, **holds the stay for them for 30 minutes** and emails a pay link. If they don't pay, the hold lapses and passes to the next guest automatically.
+
+```
+ API (producer)                          MongoDB                         Radar service (consumer)
+ ──────────────                          ───────                         ────────────────────────
+ cancel booking ──┐
+ release hold ────┤   publish()      ┌──────────────────┐   claimNext()   ┌─────────────────────────┐
+ hold expired ────┼────────────────► │ InventoryEvent   │ ──────────────► │ handleEvent()           │
+ (janitor, 1/min) │   (idempotent    │ queued→processing│   (lease 60 s)  │  • matchListing (FIFO)  │
+ new / cheaper ───┤    dedupeKey)    │ →done | dead     │                 │  • tryOffer → createHold│
+ listing          │                  └──────────────────┘                 │  • offerLapsed / booked │
+ payment confirmed┘                  ┌──────────────────┐                 │ sweep() every 5 min     │
+ POST /api/radar/watches ──────────► │ Watch            │ ◄───────────────┤  (reconciliation)       │
+                                     └──────────────────┘                 └────────────┬────────────┘
+                                                                                       │ enqueueEmail
+                                                                                       ▼
+                                                                       EmailJob outbox → mailer
+```
+
+**Lifecycle of a watch:** `active → offered → booked`. On a lapsed offer it goes `offered → active`, back of the line with one strike, and two strikes make it `paused`. Releasing an offer yourself makes it `cancelled`. It becomes `expired` once even the latest flexible check-in date has passed.
+
+**Design decisions (interview talking points)**
+
+| Decision | Why |
+|---|---|
+| **Event-driven, communicating only through an event log** | The API never calls Radar. Producers write facts ("these dates freed up") and Radar decides what to do. Radar can be down, slow or scaled out without affecting bookings. |
+| **Durable log in MongoDB, not Kafka/Redis** | One less moving part on a free-tier stack. It gives the guarantees needed here: durable, lease-based consumption, retries with exponential backoff and jitter, a dead-letter state, and lag metrics. The bus is a small module, so it could be swapped for Kafka or SQS. |
+| **At-least-once delivery + idempotent handlers** | Each event has a `dedupeKey` (e.g. `released:<bookingId>`), and every state change is conditional (`status: 'active'` → `'offered'`), so replays are harmless. |
+| **Reconciliation sweep** | There are no cross-document transactions, so an event write could be lost after the state change. Every 5 minutes Radar re-checks the longest-waiting watches and expires stale ones, so the system converges anyway. |
+| **Offers are ordinary holds** | Radar calls the same `createHold` as checkout, with optimistic concurrency on `listing.bookingVersion`. It cannot oversell a room even with several Radar instances running. Tested: two instances, duplicate events, 4 freed rooms, 6 waiters → exactly 4 holds, to the first 4 in line. |
+| **Fairness: FIFO with skip-to-back** | Ordered by `queuedAt`. A no-show goes to the back so one inactive guest can't block the line, and two misses pause the watch. |
+| **Flexible dates** | Windows are tried closest-first (exact, −1, +1, −2, +2 …) with the same number of nights. |
+| **Cascades come for free** | An unpaid offer expires → the janitor deletes it → that publishes a `released` event → Radar offers it to the next guest. No special case code. |
+| **Human in the loop** | Radar only holds. Paying is always the guest's action, as with the booking agent. |
+
+**Running it**
+- Inline (default): the API process runs the consumer.
+- As its own service: `npm run radar` (port 8020, `GET /health`, `GET /metrics`), with `RADAR_WORKER=external` on the API. Several instances can run at once.
+- Status from the API: `GET /api/health/radar`, showing event backlog and lag and watches by status.
+- API: `POST/GET /api/radar/watches`, `DELETE /api/radar/watches/:id`, `POST /api/radar/watches/:id/resume`, `GET /api/radar/demand/:listingId`.
+- UI: a "Join the waitlist" card appears when dates are taken (on the property page and in the co-living panel). `/radar` shows each watch's place in line, live holds with a countdown, and city-wide watching.
+
+## Tests
+
+`cd backend && npm test` runs 34 unit tests: BM25, query parsing, caches, rate limiter, insights, room inventory, date parsing, Razorpay signatures, OTP hashing, mail backoff and Stay Radar matching (date windows, overlap, budget, capacity).

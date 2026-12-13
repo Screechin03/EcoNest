@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 
 // Animation styles for redirect message
 const redirectMessageStyle = {
@@ -108,5 +108,7 @@ export const RedirectIfAuthenticated = ({ children }) => {
 
 // Component to redirect if user is NOT logged in (for protected routes)
 export const ProtectedRoute = ({ children }) => {
-    return isAuthenticated() ? children : <Navigate to="/login" replace />;
+    const location = useLocation();
+    // Remember where the user was headed so sign-in can send them back there
+    return isAuthenticated() ? children : <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
 };

@@ -1,99 +1,76 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { FaEnvelope, FaPhone, FaMapMarkerAlt, FaFacebookF, FaTwitter, FaInstagram, FaLinkedinIn } from "react-icons/fa";
-import { isAuthenticated } from '../utils/AuthUtils';
+import { FaInstagram, FaLinkedinIn, FaXTwitter, FaGithub } from 'react-icons/fa6';
+import { HiSparkles } from 'react-icons/hi2';
+import Logo from './Logo';
 
-const Footer = () => {
-    const currentYear = new Date().getFullYear();
+const columns = [
+    {
+        title: 'Explore',
+        links: [
+            { to: '/concierge', label: 'Ask Nest AI' },
+            { to: '/bookings', label: 'All stays' },
+            { to: '/cities', label: 'Cities' },
+            { to: '/listing', label: 'Listings' },
+        ],
+    },
+    {
+        title: 'Hosting',
+        links: [
+            { to: '/createListing', label: 'List your place' },
+            { to: '/owner-bookings', label: 'Manage properties' },
+            { to: '/my-bookings', label: 'My trips' },
+        ],
+    },
+    {
+        title: 'Company',
+        links: [
+            { to: '/contact', label: 'Contact' },
+            { to: '/contact', label: 'Help centre' },
+        ],
+    },
+];
 
-    return (
-        <footer className="bg-gray-900 text-white py-8 px-4 md:px-12">
-            <div className="max-w-7xl mx-auto">
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-6 mb-6">
-                    {/* Company Info */}
-                    <div className="space-y-3">
-                        <div className="flex items-center space-x-2">
-                            <img src="/logo.png" alt="Boulevard" className="h-6 w-6" />
-                            <span className="text-xl font-bold">Boulevard</span>
-                        </div>
-                        <p className="text-gray-400 leading-relaxed text-sm">
-                            Your trusted partner in finding perfect sustainable homes.
-                        </p>
-                        <div className="flex space-x-3">
-                            <a href="#" className="text-gray-400 hover:text-orange-500 transition-colors">
-                                <FaFacebookF size={16} />
-                            </a>
-                            <a href="#" className="text-gray-400 hover:text-orange-500 transition-colors">
-                                <FaTwitter size={16} />
-                            </a>
-                            <a href="#" className="text-gray-400 hover:text-orange-500 transition-colors">
-                                <FaInstagram size={16} />
-                            </a>
-                            <a href="#" className="text-gray-400 hover:text-orange-500 transition-colors">
-                                <FaLinkedinIn size={16} />
-                            </a>
-                        </div>
-                    </div>
-
-                    {/* Quick Links */}
-                    <div className="space-y-2">
-                        <h3 className="text-base font-semibold">Quick Links</h3>
-                        <ul className="space-y-1 text-sm">
-                            <li><Link to="/" className="text-gray-400 hover:text-white transition-colors">Home</Link></li>
-                            <li><Link to="/bookings" className="text-gray-400 hover:text-white transition-colors">Properties</Link></li>
-                            <li><Link to="/my-bookings" className="text-gray-400 hover:text-white transition-colors">My Bookings</Link></li>
-                            {!isAuthenticated() && (
-                                <li><Link to="/login" className="text-gray-400 hover:text-white transition-colors">Login/Register</Link></li>
-                            )}
-                        </ul>
-                    </div>
-
-                    {/* Services */}
-                    <div className="space-y-2">
-                        <h3 className="text-base font-semibold">Services</h3>
-                        <ul className="space-y-1 text-sm">
-                            <li><span className="text-gray-400">Property Search</span></li>
-                            <li><span className="text-gray-400">Booking Management</span></li>
-                            <li><span className="text-gray-400">Host Services</span></li>
-                        </ul>
-                    </div>
-
-                    {/* Contact Info */}
-                    <div className="space-y-2">
-                        <h3 className="text-base font-semibold">Contact</h3>
-                        <div className="space-y-1 text-sm">
-                            <div className="flex items-center space-x-2">
-                                <FaMapMarkerAlt className="text-orange-500" size={14} />
-                                <span className="text-gray-400">123 Eco Street, Green City</span>
-                            </div>
-                            <div className="flex items-center space-x-2">
-                                <FaPhone className="text-orange-500" size={14} />
-                                <span className="text-gray-400">+1 (555) 123-4567</span>
-                            </div>
-                            <div className="flex items-center space-x-2">
-                                <FaEnvelope className="text-orange-500" size={14} />
-                                <span className="text-gray-400">info@boulevard.com</span>
-                            </div>
-                        </div>
-                    </div>
+const Footer = () => (
+    <footer className="relative mt-24 overflow-hidden bg-forest-950 text-white">
+        <div className="pointer-events-none absolute -right-32 -top-32 h-96 w-96 rounded-full bg-forest-700/30 blur-3xl" />
+        <div className="container-page relative py-14">
+            <div className="grid gap-10 md:grid-cols-[1.4fr_repeat(3,1fr)]">
+                <div className="space-y-5">
+                    <Logo light />
+                    <p className="max-w-xs text-sm leading-relaxed text-white/60">
+                        Stays that are kind to the places you visit. Every listing shows its guest-verified Eco Score, a fair-price check and its estimated footprint.
+                    </p>
+                    <Link to="/concierge" className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-sm font-medium text-white ring-1 ring-white/15 transition hover:bg-white/15">
+                        <HiSparkles className="text-clay-300" /> Try the AI concierge
+                    </Link>
                 </div>
-
-                {/* Bottom Bar */}
-                <div className="border-t border-gray-800 pt-4">
-                    <div className="flex flex-col md:flex-row justify-between items-center">
-                        <p className="text-gray-400 text-xs">
-                            © {currentYear} Boulevard. All rights reserved.
-                        </p>
-                        <div className="flex space-x-4 mt-2 md:mt-0 text-xs">
-                            <a href="#" className="text-gray-400 hover:text-white transition-colors">Privacy</a>
-                            <a href="#" className="text-gray-400 hover:text-white transition-colors">Terms</a>
-                            <a href="#" className="text-gray-400 hover:text-white transition-colors">Cookies</a>
-                        </div>
+                {columns.map((col) => (
+                    <div key={col.title}>
+                        <h3 className="mb-4 text-xs font-semibold uppercase tracking-[0.16em] text-white/40">{col.title}</h3>
+                        <ul className="space-y-2.5 text-sm">
+                            {col.links.map((l) => (
+                                <li key={l.label}>
+                                    <Link to={l.to} className="text-white/70 transition hover:text-white">{l.label}</Link>
+                                </li>
+                            ))}
+                        </ul>
                     </div>
+                ))}
+            </div>
+
+            <div className="mt-12 flex flex-col items-center justify-between gap-4 border-t border-white/10 pt-6 text-xs text-white/45 md:flex-row">
+                <p>© {new Date().getFullYear()} Boulevard. Made for slower, greener travel.</p>
+                <div className="flex items-center gap-4">
+                    {[FaInstagram, FaXTwitter, FaLinkedinIn, FaGithub].map((Icon, i) => (
+                        <span key={i} className="grid h-8 w-8 place-items-center rounded-full bg-white/5 text-white/60">
+                            <Icon size={14} />
+                        </span>
+                    ))}
                 </div>
             </div>
-        </footer>
-    );
-};
+        </div>
+    </footer>
+);
 
 export default Footer;

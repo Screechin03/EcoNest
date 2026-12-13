@@ -8,7 +8,8 @@ services:
     rootDir: backend
     buildCommand: ./render-build.sh
     startCommand: node index.js
-    healthCheckPath: /api/stats/cities/popular
+    # Liveness only: the API boots (and answers 503 "warming up") even while Atlas reconnects
+    healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
@@ -23,7 +24,7 @@ services:
       - key: GOOGLE_CLIENT_SECRET
         sync: false
       - key: SESSION_SECRET
-        value: econest_session_secret_key
+        generateValue: true
       - key: RAZORPAY_KEY_ID
         sync: false
       - key: RAZORPAY_KEY_SECRET
@@ -38,6 +39,53 @@ services:
         sync: false
       - key: CLOUDINARY_API_SECRET
         sync: false
+      # Keep-alive heartbeat (the GitHub Action sends the same token)
+      - key: HEARTBEAT_TOKEN
+        sync: false
+      # AI concierge + booking agent (optional: without a key the rule-based planner runs)
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: FRONTEND_URL
+        value: https://boulevard-frontend.onrender.com
+      # Mail: SMTP_URL (or SMTP_HOST/PORT/USER/PASS) takes priority over EMAIL_USER/EMAIL_PASS
+      - key: SMTP_URL
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      # Daily photos for the sign-in carousel (optional; falls back to listing photos)
+      - key: UNSPLASH_ACCESS_KEY
+        sync: false
+
+  # Optional: run Stay Radar (waitlist matching) as its own service, then set RADAR_WORKER=external on the API.
+  # - type: web             # a web service so Render health-checks it; GET /metrics for counters
+  #   name: boulevard-radar
+  #   env: node
+  #   region: singapore
+  #   plan: free
+  #   rootDir: backend
+  #   buildCommand: npm ci --omit=dev
+  #   startCommand: node workers/radar.js
+  #   healthCheckPath: /health
+  #   envVars:
+  #     - key: MONGODB_URI
+  #       sync: false
+  #     - key: FRONTEND_URL
+  #       value: https://boulevard-frontend.onrender.com
+
+  # Optional: run mail delivery as its own service, then set MAIL_WORKER=external on the API.
+  # - type: worker
+  #   name: boulevard-mailer
+  #   env: node
+  #   region: singapore
+  #   plan: starter          # background workers are not on Render's free plan
+  #   rootDir: backend
+  #   buildCommand: npm ci --omit=dev
+  #   startCommand: node workers/mailer.js
+  #   envVars:
+  #     - key: MONGODB_URI
+  #       sync: false
+  #     - key: SMTP_URL
+  #       sync: false
 
   # Frontend Static Site
   - type: web

@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Disallow: /my-bookings
+Disallow: /owner-bookings
+Disallow: /booking/
+Disallow: /booking-summary
+Disallow: /createListing
+Disallow: /login-test.html
+
+Sitemap: https://boulevard-frontend.onrender.com/sitemap.xml

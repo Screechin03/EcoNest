@@ -16,9 +16,22 @@ const listingSchema = new mongoose.Schema({
     beds: { type: Number, default: 1 },
     baths: { type: Number, default: 1 },
     area_size: { type: String }, // Format like "5×7 m²" (renamed from area to avoid conflict)
-    isPopular: { type: Boolean, default: false } // Flag for popular listings
+    isPopular: { type: Boolean, default: false }, // Flag for popular listings
+    // Co-living: the host lets guests book single rooms; the rest stay open to others
+    coLiving: {
+        enabled: { type: Boolean, default: false },
+        roomPrice: { type: Number, min: 0 },          // per room per night; defaults to price / beds
+        houseRules: [String],                         // e.g. "quiet after 10pm", "shared kitchen"
+    },
+    // Optimistic-concurrency counter: bumped by every booking hold on this listing
+    bookingVersion: { type: Number, default: 0 }
 }, {
     timestamps: true
 });
+
+// Indexes for the hot query paths
+listingSchema.index({ city: 1, price: 1 });           // city pages, price filters, fair-price comps
+listingSchema.index({ isPopular: 1, createdAt: -1 }); // homepage popular carousel
+listingSchema.index({ owner: 1, createdAt: -1 });     // host dashboard, "more from this host"
 
 export default mongoose.model('Listing', listingSchema);

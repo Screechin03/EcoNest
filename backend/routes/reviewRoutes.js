@@ -3,6 +3,8 @@ import mongoose from 'mongoose';
 import Review from '../models/reviewModel.js';
 import Booking from '../models/bookingModel.js';
 import authMiddleware from '../middleware/authMiddleware.js';
+import { markIndexDirty } from '../services/search/searchIndex.js';
+import { apiCache, aiCache } from '../lib/cache.js';
 
 const router = express.Router();
 
@@ -197,6 +199,11 @@ router.post('/', authMiddleware, async (req, res) => {
         });
 
         await review.save();
+
+        // New review changes this stay's insights, search ranking and Q&A answers
+        markIndexDirty();
+        apiCache.invalidate(`insights:${listingId}`);
+        aiCache.invalidate(`reviews:${listingId}`);
 
         // Populate user data for response
         await review.populate('userId', 'name');

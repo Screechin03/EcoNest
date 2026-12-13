@@ -1,23 +1,12 @@
-import nodemailer from 'nodemailer';
+import { enqueueEmail } from '../services/mail/outbox.js';
 
-const transporter = nodemailer.createTransport({
-    service: 'gmail', // or use your SMTP provider
-    auth: {
-        user: process.env.EMAIL_USER, // your email
-        pass: process.env.EMAIL_PASS  // your app password or real password
-    }
-});
-
-// Enhanced email function with HTML support
-export const sendEmail = async (to, subject, text, html = null) => {
-    const mailOptions = {
-        from: process.env.EMAIL_USER,
-        to,
-        subject,
-        text,
-        ...(html && { html })
-    };
-    await transporter.sendMail(mailOptions);
+/**
+ * Queue an email on the transactional outbox. Delivery (with retries and
+ * backoff) happens in the mail worker, so callers never block on SMTP and a
+ * mail outage can't fail a booking. Pass { dedupeKey } to make it idempotent.
+ */
+export const sendEmail = async (to, subject, text, html = null, { dedupeKey, kind } = {}) => {
+    return enqueueEmail({ to, subject, text, html: html || undefined, dedupeKey, kind });
 };
 
 // Email templates for different booking scenarios

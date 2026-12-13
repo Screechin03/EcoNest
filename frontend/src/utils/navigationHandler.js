@@ -19,13 +19,16 @@ let validRoutes = [
     '/booking-summary',
     '/cities',
     '/contact',
-    '/createListing'
+    '/createListing',
+    '/concierge',
+    '/radar'
 ];
 
 // Pattern for dynamic routes like /listing/:id
 const dynamicRoutePatterns = [
     { pattern: /^\/listing\/[a-zA-Z0-9]+$/, base: '/listing' },
-    { pattern: /^\/booking\/[a-zA-Z0-9]+$/, base: '/booking' }
+    { pattern: /^\/booking\/[a-zA-Z0-9]+$/, base: '/booking' },
+    { pattern: /^\/checkout\/[a-zA-Z0-9]+$/, base: '/checkout' }
 ];
 
 // Function to check if a path matches our valid routes

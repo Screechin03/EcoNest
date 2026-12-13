@@ -10,16 +10,12 @@ export default defineConfig({
     chunkSizeWarningLimit: 1000, // Increase the chunk size warning limit (in kB)
     rollupOptions: {
       output: {
-        // Use a simpler chunking strategy that's less likely to cause issues
+        // Only React core gets a long-lived vendor chunk. Everything else
+        // (leaflet, date pickers, icons) is left to Rollup so it ships with
+        // the lazy route that uses it instead of blocking the home page.
         manualChunks(id) {
-          if (id.includes('node_modules')) {
-            // Put all React and related packages in one chunk
-            if (id.includes('react') || id.includes('jsx-runtime')) {
-              return 'vendor-react';
-            }
-
-            // Put all other dependencies in another chunk
-            return 'vendor-deps';
+          if (/node_modules\/(react|react-dom|react-router|react-router-dom|scheduler)\//.test(id)) {
+            return 'vendor-react';
           }
         }
       }

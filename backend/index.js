@@ -2,35 +2,56 @@ import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import cron from 'node-cron';
-import connectDB from './config/db.js'; // MongoDB connection
-import authRoutes from './routes/authRoutes.js';
-import listingRoutes from './routes/listingRoutes.js';
-import bookingRoutes from './routes/bookingRoutes.js';
-import paymentRoutes from './routes/paymentRoutes.js';
-import newsletterRoutes from './routes/newsletterRoutes.js';
-import reviewRoutes from './routes/reviewRoutes.js';
-import statsRoutes from './routes/statsRoutes.js';
-import contactRoutes from './routes/contactRoutes.js';
-import setupPassport from './config/passport.js';
+import helmet from 'helmet';
+import compression from 'compression';
+import mongoose from 'mongoose';
 import session from 'express-session';
 import MongoStore from 'connect-mongo';
-import bookingSchema from './models/bookingModel.js';
 import { fileURLToPath } from 'url';
 import path from 'path';
 import fs from 'fs';
 
-// Get the directory name of the current module
+// Load environment variables before anything reads them
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-// Load environment variables from the correct path
 dotenv.config({ path: path.join(__dirname, '.env') });
-// Initialize environment variables early
+
+const { default: connectDB, isDbReady } = await import('./config/db.js');
+const { logger, requestContext } = await import('./lib/logger.js');
+const { recordRequest } = await import('./lib/metrics.js');
+const { rateLimit } = await import('./lib/rateLimiter.js');
+const { cacheResponse } = await import('./lib/cache.js');
+const { default: authRoutes } = await import('./routes/authRoutes.js');
+const { default: listingRoutes } = await import('./routes/listingRoutes.js');
+const { default: bookingRoutes } = await import('./routes/bookingRoutes.js');
+const { default: paymentRoutes } = await import('./routes/paymentRoutes.js');
+const { default: newsletterRoutes } = await import('./routes/newsletterRoutes.js');
+const { default: reviewRoutes } = await import('./routes/reviewRoutes.js');
+const { default: statsRoutes } = await import('./routes/statsRoutes.js');
+const { default: contactRoutes } = await import('./routes/contactRoutes.js');
+const { default: healthRoutes } = await import('./routes/healthRoutes.js');
+const { default: aiRoutes } = await import('./routes/aiRoutes.js');
+const { default: insightsRoutes } = await import('./routes/insightsRoutes.js');
+const { default: seoRoutes } = await import('./routes/seoRoutes.js');
+const { default: mediaRoutes } = await import('./routes/mediaRoutes.js');
+const { default: radarRoutes } = await import('./routes/radarRoutes.js');
+const { startMailWorker } = await import('./services/mail/worker.js');
+const { startRadarWorker } = await import('./services/radar/worker.js');
+const { releaseExpiredHolds } = await import('./services/booking/janitor.js');
+const { default: setupPassport } = await import('./config/passport.js');
+const { beat } = await import('./services/heartbeat.js');
+const { getIndex } = await import('./services/search/searchIndex.js');
+
 connectDB();
 
 const app = express();
-// For backward compatibility with path.join() calls later in the code
+// Render (and most PaaS) terminate TLS at a proxy; trust it so req.ip is the client IP.
+app.set('trust proxy', 1);
 const rootDir = path.resolve();
+
+app.use(requestContext({ onFinish: recordRequest }));
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+app.use(compression());
 
 // Configure CORS for production
 const allowedOrigins = [
@@ -40,111 +61,125 @@ const allowedOrigins = [
     'https://econest-70qt.onrender.com', // Backend URL (exact URL)
     'https://boulevard.onrender.com', // New Boulevard frontend URL
     'https://boulevard-frontend.onrender.com', // Alternative Boulevard frontend URL
-    // Allow all subdomains of onrender.com for development flexibility
-    /\.onrender\.com$/
 ];
 
 app.use(cors({
     origin: function (origin, callback) {
         // Allow requests with no origin (like mobile apps or curl requests)
         if (!origin) return callback(null, true);
-
-        // Check if the origin is in our allowed list
-        if (allowedOrigins.includes(origin) ||
-            origin.match(/\.onrender\.com$/)) {
-            callback(null, true);
-        } else {
-            callback(null, true); // Allow all origins for now, but log unexpected ones
-            console.log(`Unexpected origin: ${origin}`);
+        if (!allowedOrigins.includes(origin) && !/\.onrender\.com$/.test(origin)) {
+            logger.warn('Unexpected origin', { origin });
         }
+        callback(null, true); // Allow all origins for now, but log unexpected ones
     },
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Request-Id', 'X-Heartbeat-Token'],
+    exposedHeaders: ['X-Request-Id', 'X-Cache', 'RateLimit-Limit', 'RateLimit-Remaining', 'Retry-After'],
     credentials: true,
-    preflightContinue: false,
     optionsSuccessStatus: 204
 }));
 
-// Additional CORS headers middleware as a backup
-app.use((req, res, next) => {
-    const origin = req.headers.origin;
-    // Set the specific origin instead of wildcard when credentials are used
-    if (origin) {
-        res.header('Access-Control-Allow-Origin', origin);
-    }
-    res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-    res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
-    res.header('Access-Control-Allow-Credentials', 'true');
-
-    // Handle preflight requests
-    if (req.method === 'OPTIONS') {
-        return res.status(204).end();
-    }
-    next();
-});
-
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 
 // Session setup (required for passport)
-app.use(session({
-    secret: process.env.SESSION_SECRET || 'econest-secret-key',
-    resave: false,
-    saveUninitialized: false,
-    store: MongoStore.create({
-        mongoUrl: process.env.MONGODB_URI,
-        ttl: 24 * 60 * 60, // = 1 day
-        touchAfter: 24 * 3600 // Only update session once per day
-    }),
-    cookie: {
-        secure: process.env.NODE_ENV === 'production',
-        maxAge: 24 * 60 * 60 * 1000 // 24 hours
-    }
-}));
+if (process.env.MONGODB_URI) {
+    app.use(session({
+        secret: process.env.SESSION_SECRET || 'econest-secret-key',
+        resave: false,
+        saveUninitialized: false,
+        store: MongoStore.create({
+            mongoUrl: process.env.MONGODB_URI,
+            ttl: 24 * 60 * 60, // = 1 day
+            touchAfter: 24 * 3600 // Only update session once per day
+        }),
+        cookie: {
+            secure: process.env.NODE_ENV === 'production',
+            maxAge: 24 * 60 * 60 * 1000 // 24 hours
+        }
+    }));
+}
 
-// Debug environment variables
-console.log('Environment check:');
-console.log('- SESSION_SECRET:', process.env.SESSION_SECRET ? '✅ Set' : '❌ Missing');
-
-// Initialize passport
 const passport = setupPassport();
 app.use(passport.initialize());
 app.use(passport.session());
 
-app.use('/api/auth', authRoutes);
+// Health first: it must answer even while the database is still connecting.
+app.use('/api/health', healthRoutes);
+app.use('/api/seo', seoRoutes);
+
+// Fail fast with 503 instead of hanging on Mongoose's operation buffer when the DB is down.
+app.use('/api', (req, res, next) => {
+    if (isDbReady()) return next();
+    res.setHeader('Retry-After', 10);
+    res.status(503).json({ error: 'Service is warming up. Please retry in a few seconds.' });
+});
+
+// Brute-force protection on credential endpoints: 10 attempts, then 1 per 6s.
+app.use('/api/auth', rateLimit({ name: 'auth', capacity: 10, refillPerSec: 1 / 6 }), authRoutes);
 app.use('/api/listings', listingRoutes);
 app.use('/api/bookings', bookingRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/newsletter', newsletterRoutes);
 app.use('/api/reviews', reviewRoutes);
-app.use('/api/stats', statsRoutes);
+// Stats are aggregate queries over the whole catalogue: cache them for 5 minutes.
+app.use('/api/stats', cacheResponse({ ttlMs: 5 * 60_000 }), statsRoutes);
 app.use('/api/contact', contactRoutes);
+app.use('/api/ai', aiRoutes);
+app.use('/api/insights', insightsRoutes);
+app.use('/api/media', mediaRoutes);
+app.use('/api/radar', radarRoutes);
+
 app.use((err, req, res, next) => {
-    res.status(err.status || 500).json({ error: err.message || 'Server error' });
+    const status = err.status || 500;
+    if (status >= 500) logger.error('Unhandled error', { reqId: req.id, error: err.message, stack: err.stack });
+    res.status(status).json({ error: status >= 500 && process.env.NODE_ENV === 'production' ? 'Server error' : err.message, requestId: req.id });
 });
 
-// Cleanup expired pending bookings every 5 minutes
-cron.schedule('*/5 * * * *', async () => {
+// Release expired holds every minute. Each release becomes an inventory event
+// that Stay Radar turns into an offer for the next guest in line.
+cron.schedule('* * * * *', async () => {
+    if (!isDbReady()) return;
     try {
-        const thirtyMinutesAgo = new Date(Date.now() - 30 * 60 * 1000);
-        const result = await bookingSchema.deleteMany({
-            status: 'pending',
-            createdAt: { $lt: thirtyMinutesAgo }
-        });
-
-        if (result.deletedCount > 0) {
-            console.log(`Cleaned up ${result.deletedCount} expired pending bookings`);
-        }
+        await releaseExpiredHolds();
     } catch (error) {
-        console.error('Error cleaning up expired bookings:', error);
+        logger.error('Error releasing expired holds', { error: error.message });
     }
 });
+
+// In-process heartbeat while the instance is awake (the GitHub Action covers sleeping periods).
+cron.schedule('0 3 * * *', async () => {
+    if (!isDbReady()) return;
+    try {
+        await beat({ source: 'cron', note: 'daily in-process heartbeat' });
+    } catch (error) {
+        logger.error('Heartbeat failed', { error: error.message });
+    }
+});
+
+// Email outbox delivery. MAIL_WORKER=external when the separate mailer service
+// (workers/mailer.js) is deployed; otherwise the API delivers mail itself.
+if (process.env.MAIL_WORKER !== 'external') {
+    startMailWorker({ intervalMs: 15_000, isReady: isDbReady });
+}
+
+// Stay Radar: inline by default; RADAR_WORKER=external when workers/radar.js runs as its own service.
+if (process.env.RADAR_WORKER !== 'external') {
+    startRadarWorker({ intervalMs: 5_000, isReady: isDbReady });
+}
+
+// Warm the search index once the DB is up so the first concierge query is fast.
+mongoose.connection.once('connected', () => {
+    getIndex().catch(() => {});
+});
+
 if (process.env.NODE_ENV === 'production') {
     // Serve static files from the frontend build directory if they exist
     // This is just a fallback - we'll be using separate deployments for frontend and backend
     const frontendBuildPath = path.join(rootDir, '../frontend/dist');
     if (fs.existsSync(frontendBuildPath)) {
         app.use(express.static(frontendBuildPath));
-        app.get('*', (req, res) => {
+        // Express 5 requires a named wildcard
+        app.get('/{*splat}', (req, res) => {
             res.sendFile(path.join(frontendBuildPath, 'index.html'));
         });
     } else {
@@ -154,5 +189,21 @@ if (process.env.NODE_ENV === 'production') {
         });
     }
 }
+
 const PORT = process.env.PORT || 8000;
-app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+const server = app.listen(PORT, () => logger.info('Server running', { port: PORT }));
+
+// Graceful shutdown: Render sends SIGTERM on every deploy. Stop accepting new
+// connections, let in-flight requests finish, then close the DB pool.
+function shutdown(signal) {
+    logger.info('Shutting down', { signal });
+    server.close(async () => {
+        await mongoose.connection.close().catch(() => {});
+        process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 10_000).unref();
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+
+export default app;

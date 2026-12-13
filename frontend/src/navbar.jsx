@@ -1,342 +1,257 @@
-import React, { useState, useEffect, useRef } from 'react'
-import { useLocation, Link } from 'react-router-dom'
-import { CiLock } from "react-icons/ci";
-import { useNavigate } from 'react-router-dom';
-import { RiFilter3Line } from "react-icons/ri";
-import { FaHome, FaList, FaSearch, FaPhone, FaUserPlus, FaBars, FaTimes, FaSignInAlt, FaSignOutAlt, FaPlus } from "react-icons/fa";
+import React, { useState, useEffect, useRef } from 'react';
+import { useLocation, Link, NavLink, useNavigate } from 'react-router-dom';
+import { FiMenu, FiX, FiSearch, FiPlus, FiLogOut, FiCalendar, FiHome, FiChevronDown, FiMessageCircle, FiMapPin, FiBell } from 'react-icons/fi';
+import { HiSparkles } from 'react-icons/hi2';
+import Logo from './components/Logo';
 import { isAuthenticated } from './utils/AuthUtils';
 
-const cities = [
-
+const NAV = [
+    { to: '/bookings', label: 'Explore stays' },
+    { to: '/cities', label: 'Cities' },
+    { to: '/listing', label: 'Listings' },
+    { to: '/contact', label: 'Contact' },
 ];
+
+function readUser() {
+    try {
+        return JSON.parse(localStorage.getItem('user') || 'null');
+    } catch {
+        return null;
+    }
+}
 
 const Navbar = () => {
     const location = useLocation();
-    const [search, setSearch] = useState('');
+    const navigate = useNavigate();
     const [menuOpen, setMenuOpen] = useState(false);
-    const [firstName, setFirstName] = useState('');
-    const sidebarRef = useRef(null);
+    const [userMenu, setUserMenu] = useState(false);
+    const [scrolled, setScrolled] = useState(false);
+    const [search, setSearch] = useState('');
+    const [user, setUser] = useState(readUser);
+    const userMenuRef = useRef(null);
+
+    const loggedIn = isAuthenticated();
+    const firstName = (user?.name || '').split(' ')[0];
+    const initials = (user?.name || user?.email || '?').split(/[\s@]/).filter(Boolean).slice(0, 2).map((s) => s[0]?.toUpperCase()).join('');
+    // The home hero is dark imagery; render the bar transparent over it until the user scrolls.
+    const overHero = location.pathname === '/' && !scrolled;
 
     useEffect(() => {
-        function handleClickOutside(event) {
-            if (sidebarRef.current && !sidebarRef.current.contains(event.target) && menuOpen) {
-                setMenuOpen(false);
-            }
-        }
+        setUser(readUser());
+        setMenuOpen(false);
+        setUserMenu(false);
+    }, [location.pathname]);
 
-        document.addEventListener("mousedown", handleClickOutside);
-        return () => {
-            document.removeEventListener("mousedown", handleClickOutside);
+    useEffect(() => {
+        const onScroll = () => setScrolled(window.scrollY > 24);
+        onScroll();
+        window.addEventListener('scroll', onScroll, { passive: true });
+        return () => window.removeEventListener('scroll', onScroll);
+    }, []);
+
+    useEffect(() => {
+        const onClick = (e) => {
+            if (userMenuRef.current && !userMenuRef.current.contains(e.target)) setUserMenu(false);
         };
-    }, [menuOpen]);
+        const onKey = (e) => e.key === 'Escape' && (setMenuOpen(false), setUserMenu(false));
+        document.addEventListener('mousedown', onClick);
+        document.addEventListener('keydown', onKey);
+        return () => {
+            document.removeEventListener('mousedown', onClick);
+            document.removeEventListener('keydown', onKey);
+        };
+    }, []);
 
     useEffect(() => {
-        const user = localStorage.getItem('user');
-        if (user) {
-            try {
-                const parsed = JSON.parse(user);
-                const name = parsed.name || parsed.firstName || '';
-                setFirstName(name.split(' ')[0]);
-            } catch {
-                setFirstName('');
-            }
-        } else {
-            setFirstName('');
-        }
-    }, [location.pathname]); // Re-run when the route changes to update authentication state
+        document.body.style.overflow = menuOpen ? 'hidden' : '';
+        return () => (document.body.style.overflow = '');
+    }, [menuOpen]);
 
     const handleLogout = () => {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
-        setFirstName('');
+        setUser(null);
         navigate('/');
     };
 
-
-
-    const navigate = useNavigate(); // Inside the component
-
     const handleSearch = (e) => {
         e.preventDefault();
-        if (search.trim()) {
-            navigate(`/listing?search=${encodeURIComponent(search.trim())}`);
+        const q = search.trim();
+        if (q) {
+            navigate(`/concierge?q=${encodeURIComponent(q)}`);
+            setSearch('');
+            setMenuOpen(false);
         }
     };
 
+    const linkBase = 'rounded-full px-3.5 py-2 text-sm font-medium transition-colors';
+    const linkTone = overHero ? 'text-white/85 hover:text-white hover:bg-white/10' : 'text-ink-soft hover:text-ink hover:bg-ink/5';
+    const activeTone = overHero ? 'text-white bg-white/15' : 'text-ink bg-ink/5';
 
     return (
         <>
-            <div className="fixed top-0 left-0 right-0 z-[9999] flex items-center px-6 py-3 bg-white/60 backdrop-blur-lg rounded-b-[3rem] ">
-                {/* Logo and Title */}
-                <div className="flex items-center gap-4">
-                    <img src="/logo.png" alt="Logo" className="w-12 h-12 rounded-[50%] border border-gray-600" />
-                    <p className="roboto-slab text-2xl font-semibold">Boulevard</p>
-                </div>
-
-                {/* Medium screens: Search bar only */}
-                <form
-                    onSubmit={handleSearch}
-                    className="hidden md:flex lg:hidden flex-1 items-center bg-white rounded-full shadow px-3 py-1 mx-8 min-w-[250px] max-w-[350px]"
-                >
-                    <input
-                        type="text"
-                        placeholder="Search city, landmark, or property"
-                        value={search}
-                        onChange={e => setSearch(e.target.value)}
-                        className="flex-1 outline-none bg-transparent px-2 py-1 text-gray-700"
-                    />
-                    <button type="submit" className="text-green-700 font-bold px-2 hover:text-green-900">
-                        🔍
-                    </button>
-                </form>
-
-                {/* Large screens: All nav inline */}
-                <div className="hidden lg:flex flex-1 items-center justify-center gap-3">
-                    <form
-                        onSubmit={handleSearch}
-                        className="md:flex flex-1 items-center bg-white rounded-full shadow px-3 py-1 mx-8 min-w-[250px] max-w-[350px]"
-                    >
-                        <input
-                            type="text"
-                            placeholder="Search city, landmark, or property"
-                            value={search}
-                            onChange={e => setSearch(e.target.value)}
-                            className="flex-1 outline-none bg-transparent px-2 py-1 text-gray-700"
-                        />
-                        <button type="submit" className="text-green-700 font-bold px-2 hover:text-green-900">
-                            🔍
-                        </button>
-                    </form>
-                    <Link to="/" className={`text-gray-600 hover:text-gray-900 ${location.pathname === '/' ? 'font-bold' : ''}`}>Home</Link>
-                    <div className="relative group">
-                        <button className="flex items-center text-gray-600 hover:text-gray-900 roboto-slab focus:outline-none" tabIndex={0}>
-                            Bookings
-                            <svg className="ml-1 w-4 h-4 transition-transform duration-300 group-hover:rotate-180" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                            </svg>
-                        </button>
-                        <div className="absolute left-0 mt-2 w-48 bg-white border rounded shadow z-10 opacity-0 scale-y-75 group-hover:opacity-100 group-hover:scale-y-100 transition-all duration-300 origin-top">
-                            <Link to="/bookings" className="block px-4 py-2 text-gray-700 hover:bg-gray-100">
-                                Browse Properties
-                            </Link>
-                            {firstName && (
-                                <>
-                                    <Link to="/my-bookings" className="block px-4 py-2 text-gray-700 hover:bg-gray-100">
-                                        My Bookings
-                                    </Link>
-                                    <Link to="/owner-bookings" className="block px-4 py-2 text-gray-700 hover:bg-gray-100">
-                                        Manage Properties
-                                    </Link>
-                                </>
-                            )}
-                        </div>
-                    </div>
-                    <Link to="/listing" className="text-gray-600 hover:text-gray-900 roboto-slab">Listings</Link>
-                    <Link to="/contact" className="text-gray-600 hover:text-gray-900 roboto-slab">Contact</Link>
-                </div>
-
-                {/* Right side: Auth/User */}
-                <div className="flex items-center ml-auto gap-3">
-                    <Link to="/createListing">
-                        <button className="hidden lg:flex bg-rounded bg-neutral-900 text-white px-4 py-2 rounded-full hover:bg-neutral-800 transition-colors duration-300 roboto-slab flex items-center gap-1 ml-2">
-                            Add Listing
-                            <svg xmlns="http://www.w3.org/2000/svg" className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M7 17L17 7M7 7h10v10" />
-                            </svg>
-                        </button>
-                    </Link>
-
-                    {/* Show user and logout if logged in on desktop, else show login/register */}
-                    {isAuthenticated() ? (
-                        <div className="hidden md:flex items-center gap-3">
-                            <span className="text-lg font-semibold text-gray-700">Hi, {firstName}</span>
-                            <button
-                                onClick={handleLogout}
-                                className="px-4 py-2 bg-red-500 text-white rounded-full font-medium hover:bg-red-600 transition"
-                            >
-                                Logout
-                            </button>
-                        </div>
-                    ) : (
-                        <div className="hidden md:flex items-center gap-3">
-                            <Link
-                                to="/login"
-                                className={`text-gray-600 hover:text-gray-900 roboto-slab ${location.pathname === '/login' ? 'font-bold' : ''} flex items-center`}
-                            >
-                                <CiLock className="" size={22} color="#222" style={{ fontWeight: 'bold' }} />
-                                Login
-                            </Link>
-                            <p>/</p>
-                            <Link
-                                to="/register"
-                                className={`text-gray-600 hover:text-gray-900 roboto-slab ${location.pathname === '/register' ? 'font-bold' : ''}`}
-                            >
-                                Register
-                            </Link>
-                        </div>
-                    )}
-
-                    {/* Mobile menu toggle button */}
-                    <button
-                        onClick={() => setMenuOpen(true)}
-                        className="lg:hidden text-gray-700 hover:text-gray-900 focus:outline-none"
-                    >
-                        <FaBars size={24} />
-                    </button>
-                </div>
-            </div>
-
-            {/* Mobile Side Navbar */}
-            <div
-                ref={sidebarRef}
-                className={`fixed top-0 right-0 h-full w-[280px] bg-white shadow-2xl z-[10000] transform transition-transform duration-300 ease-in-out ${menuOpen ? 'translate-x-0' : 'translate-x-full'
+            <header
+                className={`fixed inset-x-0 top-0 z-[1000] transition-all duration-300 ${overHero ? 'bg-transparent' : 'glass border-x-0 border-t-0 border-b-ink/5 shadow-[0_1px_0_rgba(0,0,0,0.02)]'
                     }`}
             >
-                <div className="flex flex-col h-full">
-                    {/* Close button and header */}
-                    <div className="flex items-center justify-between p-5 border-b">
-                        <div className="flex items-center gap-2">
-                            <img src="/logo.png" alt="Logo" className="w-8 h-8 rounded-full border border-gray-300" />
-                            <h3 className="text-xl font-semibold">Boulevard</h3>
-                        </div>
-                        <button
-                            onClick={() => setMenuOpen(false)}
-                            className="text-gray-500 hover:text-gray-700"
-                        >
-                            <FaTimes size={24} />
-                        </button>
+                <nav className="container-page flex h-[72px] items-center gap-4" aria-label="Main">
+                    <Logo light={overHero} />
+
+                    <div className="ml-6 hidden items-center gap-1 lg:flex">
+                        {NAV.map((item) => (
+                            <NavLink key={item.to} to={item.to} end className={({ isActive }) => `${linkBase} ${isActive ? activeTone : linkTone}`}>
+                                {item.label}
+                            </NavLink>
+                        ))}
                     </div>
 
-                    {/* Mobile search */}
-                    <div className="p-4 border-b">
-                        <form onSubmit={handleSearch} className="flex items-center bg-gray-100 rounded-full px-3 py-2">
+                    <div className="ml-auto flex items-center gap-2">
+                        <form onSubmit={handleSearch} className="relative hidden xl:block" role="search">
+                            <FiSearch className={`pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 ${overHero ? 'text-white/70' : 'text-ink-muted'}`} />
                             <input
-                                type="text"
-                                placeholder="Search properties..."
                                 value={search}
-                                onChange={e => setSearch(e.target.value)}
-                                className="flex-1 bg-transparent border-none outline-none text-gray-700"
+                                onChange={(e) => setSearch(e.target.value)}
+                                placeholder="Ask: quiet stay in Goa under ₹4k"
+                                aria-label="Ask the stay concierge"
+                                className={`w-72 rounded-full py-2 pl-10 pr-4 text-sm outline-none transition focus:w-80 ${overHero
+                                    ? 'border border-white/25 bg-white/10 text-white placeholder:text-white/60 focus:bg-white/20'
+                                    : 'border border-ink/10 bg-white text-ink placeholder:text-ink-muted focus:border-forest-400 focus:ring-4 focus:ring-forest-500/10'
+                                    }`}
                             />
-                            <button type="submit" className="text-gray-600">
-                                <FaSearch size={18} />
-                            </button>
                         </form>
-                    </div>
 
-                    {/* Navigation Links */}
-                    <div className="flex-1 overflow-y-auto">
-                        <div className="py-2">
-                            <Link
-                                to="/"
-                                className={`flex items-center gap-3 px-5 py-3 hover:bg-gray-100 ${location.pathname === '/' ? 'text-orange-500 font-semibold' : 'text-gray-700'}`}
-                                onClick={() => setMenuOpen(false)}
-                            >
-                                <FaHome size={20} />
-                                <span>Home</span>
-                            </Link>
+                        <Link
+                            to="/concierge"
+                            className={`hidden items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold transition md:inline-flex ${overHero ? 'bg-white text-forest-900 hover:bg-forest-50' : 'bg-forest-800 text-white hover:bg-forest-900'
+                                }`}
+                        >
+                            <HiSparkles className="text-clay-400" /> Ask Nest AI
+                        </Link>
 
-                            <Link
-                                to="/listing"
-                                className={`flex items-center gap-3 px-5 py-3 hover:bg-gray-100 ${location.pathname === '/listing' ? 'text-orange-500 font-semibold' : 'text-gray-700'}`}
-                                onClick={() => setMenuOpen(false)}
-                            >
-                                <FaList size={20} />
-                                <span>Listings</span>
-                            </Link>
-
-                            <Link
-                                to="/bookings"
-                                className={`flex items-center gap-3 px-5 py-3 hover:bg-gray-100 ${location.pathname === '/bookings' ? 'text-orange-500 font-semibold' : 'text-gray-700'}`}
-                                onClick={() => setMenuOpen(false)}
-                            >
-                                <FaSearch size={20} />
-                                <span>Browse Properties</span>
-                            </Link>
-
-                            {firstName && (
-                                <>
-                                    <Link
-                                        to="/my-bookings"
-                                        className={`flex items-center gap-3 px-5 py-3 hover:bg-gray-100 ${location.pathname === '/my-bookings' ? 'text-orange-500 font-semibold' : 'text-gray-700'}`}
-                                        onClick={() => setMenuOpen(false)}
-                                    >
-                                        <FaList size={20} />
-                                        <span>My Bookings</span>
-                                    </Link>
-
-                                    <Link
-                                        to="/owner-bookings"
-                                        className={`flex items-center gap-3 px-5 py-3 hover:bg-gray-100 ${location.pathname === '/owner-bookings' ? 'text-orange-500 font-semibold' : 'text-gray-700'}`}
-                                        onClick={() => setMenuOpen(false)}
-                                    >
-                                        <FaList size={20} />
-                                        <span>Manage Properties</span>
-                                    </Link>
-                                </>
-                            )}
-
-                            <Link
-                                to="/contact"
-                                className={`flex items-center gap-3 px-5 py-3 hover:bg-gray-100 ${location.pathname === '/contact' ? 'text-orange-500 font-semibold' : 'text-gray-700'}`}
-                                onClick={() => setMenuOpen(false)}
-                            >
-                                <FaPhone size={20} />
-                                <span>Contact</span>
-                            </Link>
-
-                            <Link
-                                to="/createListing"
-                                className={`flex items-center gap-3 px-5 py-3 hover:bg-gray-100 ${location.pathname === '/createListing' ? 'text-orange-500 font-semibold' : 'text-gray-700'}`}
-                                onClick={() => setMenuOpen(false)}
-                            >
-                                <FaPlus size={20} />
-                                <span>Add Listing</span>
-                            </Link>
-                        </div>
-                    </div>
-
-                    {/* Auth Section - Mobile */}
-                    <div className="border-t p-4">
-                        {isAuthenticated() ? (
-                            <div className="space-y-3">
-                                <div className="text-lg font-semibold text-gray-700">Hi, {firstName}</div>
+                        {loggedIn ? (
+                            <div className="relative hidden md:block" ref={userMenuRef}>
                                 <button
-                                    onClick={() => {
-                                        handleLogout();
-                                        setMenuOpen(false);
-                                    }}
-                                    className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-red-500 text-white rounded-full font-medium hover:bg-red-600 transition"
+                                    onClick={() => setUserMenu((v) => !v)}
+                                    aria-haspopup="menu"
+                                    aria-expanded={userMenu}
+                                    className={`flex items-center gap-2 rounded-full border py-1 pl-1 pr-3 transition ${overHero ? 'border-white/25 text-white hover:bg-white/10' : 'border-ink/10 bg-white text-ink hover:shadow-soft'
+                                        }`}
                                 >
-                                    <FaSignOutAlt size={18} />
-                                    Logout
+                                    <span className="grid h-8 w-8 place-items-center rounded-full bg-gradient-to-br from-forest-500 to-forest-800 text-xs font-bold text-white">
+                                        {initials}
+                                    </span>
+                                    <span className="text-sm font-medium">{firstName || 'Account'}</span>
+                                    <FiChevronDown className={`transition-transform ${userMenu ? 'rotate-180' : ''}`} />
                                 </button>
+                                {userMenu && (
+                                    <div role="menu" className="card absolute right-0 mt-2 w-60 overflow-hidden p-1.5 animate-fade-up">
+                                        <div className="px-3 py-2.5">
+                                            <p className="text-sm font-semibold text-ink">{user?.name}</p>
+                                            <p className="truncate text-xs text-ink-muted">{user?.email}</p>
+                                        </div>
+                                        <div className="my-1 h-px bg-ink/5" />
+                                        {[
+                                            { to: '/my-bookings', icon: FiCalendar, label: 'My trips' },
+                                            { to: '/radar', icon: FiBell, label: 'Stay Radar' },
+                                            { to: '/owner-bookings', icon: FiHome, label: 'Manage properties' },
+                                            { to: '/createListing', icon: FiPlus, label: 'List your place' },
+                                        ].map(({ to, icon: Icon, label }) => (
+                                            <Link key={to} to={to} role="menuitem" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-ink-soft hover:bg-sand-100 hover:text-ink">
+                                                <Icon /> {label}
+                                            </Link>
+                                        ))}
+                                        <div className="my-1 h-px bg-ink/5" />
+                                        <button onClick={handleLogout} role="menuitem" className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-red-600 hover:bg-red-50">
+                                            <FiLogOut /> Sign out
+                                        </button>
+                                    </div>
+                                )}
                             </div>
                         ) : (
-                            <div className="space-y-3">
-                                <Link
-                                    to="/login"
-                                    onClick={() => setMenuOpen(false)}
-                                    className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-gray-800 text-white rounded-full font-medium hover:bg-gray-700 transition"
-                                >
-                                    <FaSignInAlt size={18} />
-                                    Login
-                                </Link>
+                            <div className="hidden items-center gap-1 md:flex">
+                                <Link to="/login" className={`${linkBase} ${linkTone}`}>Sign in</Link>
                                 <Link
                                     to="/register"
-                                    onClick={() => setMenuOpen(false)}
-                                    className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-orange-500 text-white rounded-full font-medium hover:bg-orange-600 transition"
+                                    className={`rounded-full px-4 py-2 text-sm font-semibold transition ${overHero ? 'border border-white/40 text-white hover:bg-white/10' : 'border border-ink/15 text-ink hover:bg-ink/5'}`}
                                 >
-                                    <FaUserPlus size={18} />
-                                    Register
+                                    Join
                                 </Link>
                             </div>
                         )}
+
+                        <button
+                            onClick={() => setMenuOpen(true)}
+                            className={`grid h-10 w-10 place-items-center rounded-full lg:hidden ${overHero ? 'text-white hover:bg-white/10' : 'text-ink hover:bg-ink/5'}`}
+                            aria-label="Open menu"
+                        >
+                            <FiMenu size={22} />
+                        </button>
                     </div>
-                </div>
+                </nav>
+            </header>
+
+            {/* Mobile drawer */}
+            <div className={`fixed inset-0 z-[1001] lg:hidden ${menuOpen ? '' : 'pointer-events-none'}`} aria-hidden={!menuOpen}>
+                <div
+                    onClick={() => setMenuOpen(false)}
+                    className={`absolute inset-0 bg-forest-950/40 backdrop-blur-sm transition-opacity duration-300 ${menuOpen ? 'opacity-100' : 'opacity-0'}`}
+                />
+                <aside
+                    className={`absolute right-0 top-0 flex h-full w-[86%] max-w-sm flex-col bg-sand-50 shadow-2xl transition-transform duration-300 ease-out ${menuOpen ? 'translate-x-0' : 'translate-x-full'}`}
+                    aria-label="Mobile menu"
+                >
+                    <div className="flex items-center justify-between border-b border-ink/5 px-5 py-4">
+                        <Logo />
+                        <button onClick={() => setMenuOpen(false)} className="grid h-10 w-10 place-items-center rounded-full hover:bg-ink/5" aria-label="Close menu">
+                            <FiX size={22} />
+                        </button>
+                    </div>
+
+                    <form onSubmit={handleSearch} className="px-5 pt-5" role="search">
+                        <div className="relative">
+                            <HiSparkles className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-clay-500" />
+                            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Ask Nest AI anything…" className="input input-icon rounded-full" />
+                        </div>
+                    </form>
+
+                    <div className="flex-1 overflow-y-auto px-3 py-4">
+                        {[{ to: '/', label: 'Home', icon: FiHome }, { to: '/concierge', label: 'Ask Nest AI', icon: FiMessageCircle }, { to: '/bookings', label: 'Explore stays', icon: FiSearch }, { to: '/cities', label: 'Cities', icon: FiMapPin }, { to: '/listing', label: 'Listings', icon: FiHome }, { to: '/contact', label: 'Contact', icon: FiMessageCircle }]
+                            .concat(loggedIn ? [{ to: '/my-bookings', label: 'My trips', icon: FiCalendar }, { to: '/radar', label: 'Stay Radar', icon: FiBell }, { to: '/owner-bookings', label: 'Manage properties', icon: FiHome }] : [])
+                            .concat([{ to: '/createListing', label: 'List your place', icon: FiPlus }])
+                            .map(({ to, label, icon: Icon }) => (
+                                <NavLink
+                                    key={to + label}
+                                    to={to}
+                                    end={to === '/'}
+                                    className={({ isActive }) => `flex items-center gap-3 rounded-2xl px-4 py-3 text-[15px] font-medium transition ${isActive ? 'bg-forest-800 text-white' : 'text-ink-soft hover:bg-white hover:text-ink'}`}
+                                >
+                                    <Icon /> {label}
+                                </NavLink>
+                            ))}
+                    </div>
+
+                    <div className="border-t border-ink/5 p-5">
+                        {loggedIn ? (
+                            <div className="flex items-center justify-between">
+                                <div className="min-w-0">
+                                    <p className="truncate font-semibold">{user?.name}</p>
+                                    <p className="truncate text-xs text-ink-muted">{user?.email}</p>
+                                </div>
+                                <button onClick={handleLogout} className="btn-secondary">
+                                    <FiLogOut /> Sign out
+                                </button>
+                            </div>
+                        ) : (
+                            <div className="grid grid-cols-2 gap-3">
+                                <Link to="/login" className="btn-secondary">Sign in</Link>
+                                <Link to="/register" className="btn-primary">Create account</Link>
+                            </div>
+                        )}
+                    </div>
+                </aside>
             </div>
         </>
-    )
+    );
+};
 
-}
-
-export default Navbar
+export default Navbar;

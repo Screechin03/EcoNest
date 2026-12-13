@@ -1,70 +1,80 @@
 <!doctype html>
-<html lang="en">
+<html lang="en-IN">
 
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Boulevard — Eco-conscious stays, found by AI</title>
+  <meta name="description"
+    content="Find eco-conscious stays across India. Ask our AI concierge in plain words and see guest-verified Eco Scores, fair-price checks and the carbon footprint of every stay." />
+  <meta name="theme-color" content="#1B3B2D" />
+  <meta name="color-scheme" content="light" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" href="/logo.png" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Boulevard - Premium Accommodations</title>
-  <!-- Error handling script -->
+  <link rel="apple-touch-icon" href="/logo.png" />
+  <link rel="manifest" href="/site.webmanifest" />
+
+  <!-- Social previews (pages override these at runtime) -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Boulevard" />
+  <meta property="og:title" content="Boulevard — Eco-conscious stays, found by AI" />
+  <meta property="og:description"
+    content="Ask for a stay in plain words. Guest-verified Eco Scores, fair-price checks and stay footprints on every listing." />
+  <meta property="og:image" content="/og-image.jpg" />
+  <meta property="og:locale" content="en_IN" />
+  <meta name="twitter:card" content="summary_large_image" />
+
+  <!-- Fonts: preconnect so the TLS handshake overlaps with HTML parsing -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..700&family=Inter:wght@400;500;600;700&display=swap" />
+
+  <!-- Warm the API connection early; Render free instances can be slow to answer the first request -->
+  <link rel="preconnect" href="https://econest-70qt.onrender.com" crossorigin />
+
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "Organization",
+      "name": "Boulevard",
+      "description": "Eco-conscious stays across India with an AI stay concierge, guest-verified Eco Scores and fair-price checks.",
+      "logo": "/logo.png"
+    }
+  </script>
+
   <script>
     window.addEventListener('error', function (event) {
       console.error('Global error caught:', event.error);
-      // You could report to an error tracking service here
     });
   </script>
 </head>
 
 <body>
+  <noscript>
+    <div style="padding:24px;font-family:system-ui;text-align:center">
+      Boulevard needs JavaScript to search stays. Please enable it and reload.
+    </div>
+  </noscript>
   <div id="root"></div>
-  <!-- Add a fallback in case React fails to load properly -->
   <div id="error-container"
-    style="display: none; padding: 20px; margin: 20px; border: 1px solid #f44336; color: #f44336; border-radius: 4px;">
+    style="display: none; padding: 20px; margin: 20px; border: 1px solid #f44336; color: #f44336; border-radius: 12px; font-family: system-ui;">
     <h2>Something went wrong</h2>
     <p>We're having trouble loading the application. Please try refreshing the page.</p>
   </div>
 
   <script type="module" src="/src/main.jsx"></script>
-  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+  <!-- Razorpay is only needed at checkout; defer so it never blocks first paint -->
+  <script src="https://checkout.razorpay.com/v1/checkout.js" defer></script>
 
-  <!-- SPA routing handler to prevent 404s -->
-  <script>
-    // This script helps prevent 404 errors with SPA routing on Render/Netlify/Vercel
-    // Store current path in localStorage to restore after page refresh
-    if (typeof window !== 'undefined' && window.location.pathname !== '/' && window.location.pathname !== '/index.html') {
-      localStorage.setItem('boulevard_last_path', window.location.pathname + window.location.search);
-      console.log('Stored current path:', window.location.pathname);
-    }
-
-    // If we reached this page due to a 404, try to recover
-    if (document.referrer && document.referrer.includes(window.location.hostname) &&
-      window.location.pathname === '/' || window.location.pathname === '/index.html') {
-      const lastPath = localStorage.getItem('boulevard_last_path');
-      if (lastPath) {
-        console.log('Attempting to recover from 404 to:', lastPath);
-        // Add a small delay to ensure the app has time to initialize
-        setTimeout(function () {
-          if (window.history && window.history.replaceState) {
-            window.history.replaceState(null, null, lastPath);
-            // Trigger a popstate event for React Router to detect
-            window.dispatchEvent(new Event('popstate'));
-          }
-        }, 300);
-      }
-    }
-  </script>
-
-  <!-- Check if React loaded correctly -->
   <script>
     setTimeout(function () {
-      // Modern React with Vite doesn't expose React globally
-      // Instead check if the root has children to determine if React rendered
       var rootElement = document.getElementById('root');
       if (rootElement && (!rootElement.childNodes || rootElement.childNodes.length === 0)) {
         document.getElementById('error-container').style.display = 'block';
         console.error('React failed to load properly');
       }
-    }, 3000); // Give more time for app to load
+    }, 5000);
   </script>
 </body>
 

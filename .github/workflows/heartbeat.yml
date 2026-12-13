@@ -1,0 +1,80 @@
+name: Heartbeat
+
+# Keeps the free-tier infrastructure from going dormant:
+#   1. Writes directly to MongoDB Atlas (an idle cluster gets paused).
+#   2. Calls the API heartbeat endpoint, which wakes the Render service and
+#      writes to the DB again through the app's own code path.
+#   3. Re-enables this workflow through the API. GitHub turns off scheduled
+#      workflows after 60 days without repository activity; re-enabling resets
+#      that timer without needing a commit.
+#
+# Required repository secrets (Settings > Secrets and variables > Actions):
+#   MONGODB_URI      - same connection string Render uses
+#   HEARTBEAT_TOKEN  - same value as the HEARTBEAT_TOKEN env var on Render
+# Optional repository variable:
+#   API_BASE_URL     - e.g. https://econest-70qt.onrender.com  (no trailing /api)
+
+on:
+  schedule:
+    # 06:00 UTC on the 1st and 15th. Twice a month leaves slack if one run fails.
+    - cron: '0 6 1,15 * *'
+  workflow_dispatch:
+    inputs:
+      note:
+        description: 'Optional note stored with the heartbeat'
+        required: false
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  heartbeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HAS_MONGODB_URI: ${{ secrets.MONGODB_URI != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci --omit=dev --no-audit --no-fund
+
+      - name: Direct database heartbeat
+        if: env.HAS_MONGODB_URI == 'true'
+        working-directory: backend
+        env:
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          NOTE: ${{ github.event.inputs.note || 'scheduled' }}
+        run: node scripts/heartbeat.js --source github-action --note "$NOTE"
+
+      - name: API heartbeat (wakes Render)
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL || 'https://econest-70qt.onrender.com' }}
+          HEARTBEAT_TOKEN: ${{ secrets.HEARTBEAT_TOKEN }}
+        run: |
+          # Render free instances take ~30-60s to cold start, so retry with backoff.
+          for attempt in 1 2 3 4 5 6; do
+            code=$(curl -s -o response.json -w '%{http_code}' --max-time 90 \
+              -X POST "$API_BASE_URL/api/health/heartbeat" \
+              -H 'Content-Type: application/json' \
+              -H "X-Heartbeat-Token: $HEARTBEAT_TOKEN" \
+              -d '{"source":"github-action"}' || echo 000)
+            echo "Attempt $attempt -> HTTP $code"
+            cat response.json 2>/dev/null; echo
+            if [ "$code" = "200" ]; then exit 0; fi
+            sleep $((attempt * 20))
+          done
+          echo "::warning::API heartbeat did not succeed. The direct DB heartbeat above still counts as activity."
+
+      - name: Keep scheduled workflow enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/heartbeat.yml/enable" || true

@@ -15,6 +15,10 @@ const Listings = () => {
         tags: '',
         ownerEmail: '',
         ownerPhone: '',
+        beds: '1',
+        baths: '1',
+        coLiving: false,
+        roomPrice: '',
     });
     const [images, setImages] = useState([]); // array of files
     const [loading, setLoading] = useState(false);
@@ -133,6 +137,14 @@ const Listings = () => {
         formData.append('city', form.city);
         formData.append('ownerEmail', form.ownerEmail);
         formData.append('ownerPhone', form.ownerPhone);
+        formData.append('beds', Math.max(1, parseInt(form.beds, 10) || 1));
+        formData.append('baths', Math.max(1, parseInt(form.baths, 10) || 1));
+        if (form.coLiving && Number(form.beds) >= 2) {
+            formData.append('coLiving[enabled]', 'true');
+            if (form.roomPrice) formData.append('coLiving[roomPrice]', parseInt(form.roomPrice, 10));
+            formData.append('coLiving[houseRules][]', 'Quiet hours after 10pm');
+            formData.append('coLiving[houseRules][]', 'Shared kitchen, clean as you go');
+        }
 
         // Process tags - filter out empty tags and ensure proper format
         const tagArray = validateTags(form.tags);
@@ -247,12 +259,41 @@ const Listings = () => {
                                     )}
                                 </div>
 
+                                {/* Rooms and co-living */}
+                                <div className="grid grid-cols-2 gap-6 md:grid-cols-4">
+                                    <div>
+                                        <label htmlFor="beds" className="block text-sm font-medium text-gray-700 mb-2">Bedrooms</label>
+                                        <input id="beds" type="number" min="1" max="20" name="beds" value={form.beds} onChange={handleChange}
+                                            className="w-full p-4 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500" />
+                                    </div>
+                                    <div>
+                                        <label htmlFor="baths" className="block text-sm font-medium text-gray-700 mb-2">Bathrooms</label>
+                                        <input id="baths" type="number" min="1" max="20" name="baths" value={form.baths} onChange={handleChange}
+                                            className="w-full p-4 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500" />
+                                    </div>
+                                    <div className="col-span-2 rounded-xl border border-gray-200 bg-white p-4">
+                                        <label className={`flex items-start gap-3 ${Number(form.beds) < 2 ? 'opacity-50' : 'cursor-pointer'}`}>
+                                            <input type="checkbox" className="mt-1 h-4 w-4 accent-green-700" disabled={Number(form.beds) < 2}
+                                                checked={form.coLiving && Number(form.beds) >= 2}
+                                                onChange={(e) => setForm({ ...form, coLiving: e.target.checked })} />
+                                            <span>
+                                                <span className="block text-sm font-medium text-gray-800">Allow co-living (book by the room)</span>
+                                                <span className="block text-xs text-gray-500">Guests can book single rooms; the rest stay open to other guests. Needs 2+ bedrooms.</span>
+                                            </span>
+                                        </label>
+                                        {form.coLiving && Number(form.beds) >= 2 && (
+                                            <input type="number" min="0" name="roomPrice" value={form.roomPrice} onChange={handleChange}
+                                                placeholder={form.price ? `Room price per night (suggested ₹${Math.ceil(Number(form.price) / Number(form.beds) / 50) * 50})` : 'Room price per night'}
+                                                className="mt-3 w-full p-3 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500" />
+                                        )}
+                                    </div>
+                                </div>
+
                                 {/* Price and Location */}
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                                     <div>
                                         <label className="block text-sm font-medium text-gray-700 mb-2">
-                                            ₹
-                                            Monthly Rent *
+                                            ₹ Price per night *
                                         </label>
                                         <input
                                             type="number"

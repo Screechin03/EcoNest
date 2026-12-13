@@ -6,12 +6,16 @@ import 'react-date-range/dist/styles.css';
 import 'react-date-range/dist/theme/default.css';
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
-import PaymentPage from './PaymentPage';
+import CoLivingPanel from './components/CoLivingPanel';
+import { RadarJoin } from './components/StayRadar';
 import TagDisplay from './components/TagDisplay';
 import TagCount from './components/TagCount';
 import ReviewsModal from './components/ReviewsModal';
 import AddReviewForm from './components/AddReviewForm';
-import { API_URL } from './config';
+import { API_URL, SITE_URL } from './config';
+import StayInsights from './components/StayInsights';
+import AskReviews from './components/AskReviews';
+import Seo from './components/Seo';
 
 // Fix for default markers in React Leaflet
 import L from 'leaflet';
@@ -183,32 +187,10 @@ const PropertyDetails = () => {
     const [property, setProperty] = useState(null);
     const [hostProperties, setHostProperties] = useState([]);
     const [userBookings, setUserBookings] = useState([]);
-    const [showPayment, setShowPayment] = useState(false);
-    const [amount, setAmount] = useState(0);
-    const [bookingId, setBookingId] = useState(null);
     const [error, setError] = useState('');
+    const [bookingError, setBookingError] = useState(null); // { message, code }
     const [showReviewsModal, setShowReviewsModal] = useState(false);
     const [reviewStats, setReviewStats] = useState(null);
-
-    // Function to generate sustainability scores if not present
-    const generateSustainabilityScores = (propertyData) => {
-        if (propertyData.sustainability) return propertyData;
-
-        // Generate scores between 60-95 for a positive bias
-        const getRandomScore = () => Math.floor(Math.random() * 36) + 60;
-
-        const enhancedProperty = {
-            ...propertyData,
-            sustainability: {
-                energyEfficiency: getRandomScore(),
-                waterConservation: getRandomScore(),
-                wasteManagement: getRandomScore(),
-                carbonFootprint: getRandomScore()
-            }
-        };
-
-        return enhancedProperty;
-    };
 
     useEffect(() => {
         const fetchProperty = async () => {
@@ -217,9 +199,9 @@ const PropertyDetails = () => {
                 const data = await res.json();
                 if (!res.ok) throw new Error(data.error || 'Failed to fetch property');
 
-                // Add sustainability scores if not present
-                const propertyWithScores = generateSustainabilityScores(data.listing || data);
-                setProperty(propertyWithScores);
+                // Sustainability data now comes from guest reviews via <StayInsights />
+                // (previously random scores were generated client-side on every load).
+                setProperty(data.listing || data);
 
                 // Fetch other properties by the same host
                 if ((data.listing || data).owner?._id) {
@@ -290,7 +272,7 @@ const PropertyDetails = () => {
 
     const handleBooking = async (e) => {
         e.preventDefault();
-        setError('');
+        setBookingError(null);
         // Check for missing dates
         if (rooms.some(r => {
             const start = r.startDate ? new Date(r.startDate) : null;
@@ -303,67 +285,40 @@ const PropertyDetails = () => {
                 calculateNights(r) <= 0
             );
         })) {
-            setError('Please select valid dates for all rooms.');
+            setBookingError({ message: 'Please select valid dates for all rooms.' });
             return;
         }
-        setAmount(totalAmount);
 
+        const token = localStorage.getItem('token');
+        if (!token) {
+            navigate('/login', { state: { from: `/listing/${id}` } });
+            return;
+        }
         try {
-            const token = localStorage.getItem('token');
-            const orderRes = await fetch(`${API_URL}/payments/create-order`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Authorization: `Bearer ${token}`,
-                },
-                body: JSON.stringify({ amount: totalAmount }),
-            });
-            const order = await orderRes.json();
-            if (!orderRes.ok) throw new Error(order.error || 'Failed to create payment order');
-
-            // Create separate bookings for each room since backend expects single date range per booking
-            const bookingPromises = rooms.map(async (room) => {
-                const start = new Date(room.startDate);
-                const end = new Date(room.endDate);
-
+            // All rooms in this checkout are held together and paid in one server-priced order
+            const checkoutGroup = (crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`).toString();
+            const bookings = await Promise.all(rooms.map(async (room) => {
                 const bookingRes = await fetch(`${API_URL}/bookings`, {
                     method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        Authorization: `Bearer ${token}`,
-                    },
+                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                     body: JSON.stringify({
                         listing: property._id,
-                        startDate: start.toISOString(),
-                        endDate: end.toISOString(),
-                        paymentOrderId: order.id,
+                        startDate: new Date(room.startDate).toISOString(),
+                        endDate: new Date(room.endDate).toISOString(),
+                        guests: room.adults + room.children,
+                        checkoutGroup,
                     }),
                 });
-
                 const booking = await bookingRes.json();
-                if (!bookingRes.ok) throw new Error(booking.error || 'Failed to create booking');
+                if (!bookingRes.ok) throw Object.assign(new Error(booking.error || booking.errors?.[0]?.msg || 'Failed to create booking'), { code: booking.code });
                 return booking;
-            });
-
-            const bookings = await Promise.all(bookingPromises);
-            console.log('Booking responses:', bookings);
-
-            // Store all booking IDs for reference (though we only need the first for payment)
-            const allBookingIds = bookings.map(b => b.booking._id);
-            console.log('All booking IDs created:', allBookingIds);
-
-            // Use the first booking's ID for payment (they all share the same payment order)
-            // The new confirm-payment-order endpoint will handle confirming all related bookings
-            setBookingId(bookings[0].booking._id);
-            setShowPayment(true);
+            }));
+            navigate(`/checkout/${bookings[0].booking._id}`);
         } catch (err) {
-            setError(err.message);
+            setBookingError({ message: err.message, code: err.code });
         }
     };
 
-    if (showPayment && bookingId) {
-        return <PaymentPage bookingId={bookingId} amount={amount} />;
-    }
 
     if (error) {
         return (
@@ -385,6 +340,32 @@ const PropertyDetails = () => {
 
     return (
         <>
+            <Seo
+                title={`${property.title}${property.city ? ` in ${property.city}` : ''}`}
+                description={`${property.title}: ${property.beds ?? 1}-bedroom stay in ${property.location}. ₹${Number(property.price).toLocaleString('en-IN')}/night. ${(property.description || '').slice(0, 110)}`}
+                image={property.images?.[0]?.startsWith('http') ? property.images[0] : `${SITE_URL}${property.images?.[0] || '/listing1.png'}`}
+                type="product"
+                jsonLd={{
+                    '@context': 'https://schema.org',
+                    '@type': 'VacationRental',
+                    name: property.title,
+                    description: property.description,
+                    image: property.images,
+                    address: {
+                        '@type': 'PostalAddress',
+                        streetAddress: property.location,
+                        addressLocality: property.city,
+                        addressRegion: property.state,
+                        postalCode: property.pincode,
+                        addressCountry: 'IN',
+                    },
+                    containsPlace: { '@type': 'Accommodation', numberOfBedrooms: property.beds, numberOfBathroomsTotal: property.baths },
+                    ...(reviewStats?.totalReviews
+                        ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: Number(reviewStats.averageRating).toFixed(1), reviewCount: reviewStats.totalReviews } }
+                        : {}),
+                    offers: { '@type': 'Offer', price: property.price, priceCurrency: 'INR', unitText: 'night' },
+                }}
+            />
             <div className="max-w-7xl mx-auto mt-24 px-4 flex flex-col lg:flex-row justify-between gap-8 roboto-slab">
                 <div className="flex-1">
                     {/* Booking Bar */}
@@ -510,108 +491,14 @@ const PropertyDetails = () => {
                         {property.description}
                     </div>
 
-                    {/* Sustainability Score Section */}
-                    <div className="mb-6 bg-white border border-gray-200 rounded-xl p-6">
-                        <h2 className="text-2xl font-bold mb-4 flex items-center gap-2">
-                            <FaLeaf className="text-green-500" />
-                            Sustainability Score
-                        </h2>
+                    {/* Stay Insights: guest-verified Eco Score, Fair Price Index, footprint, review pulse */}
+                    {property.coLiving?.enabled && property.beds > 1 && (
+                        <CoLivingPanel listing={property} startDate={rooms[0]?.startDate} endDate={rooms[0]?.endDate} />
+                    )}
+                    <StayInsights listingId={id} />
 
-                        {/* Overall Score */}
-                        <div className="mb-6 text-center">
-                            <div className="inline-flex items-center justify-center w-24 h-24 rounded-full border-4 border-green-500 mb-2">
-                                <span className="text-3xl font-bold text-green-600">
-                                    {property.sustainability ?
-                                        Math.round((
-                                            property.sustainability.energyEfficiency +
-                                            property.sustainability.waterConservation +
-                                            property.sustainability.wasteManagement +
-                                            property.sustainability.carbonFootprint
-                                        ) / 4) : 'N/A'}
-                                </span>
-                            </div>
-                            <p className="text-gray-600 text-sm">Overall Eco-Rating</p>
-                        </div>
-
-                        <div className="flex flex-col gap-6">
-                            {/* Energy Efficiency */}
-                            <div>
-                                <div className="flex items-center justify-between mb-2">
-                                    <span className="text-gray-700 font-medium">Energy Efficiency</span>
-                                    <div className="flex items-center gap-2">
-                                        <FaSolarPanel className="text-yellow-500" />
-                                        <span className="font-semibold text-lg">{property.sustainability?.energyEfficiency || 'N/A'}</span>
-                                    </div>
-                                </div>
-                                <div className="w-full bg-gray-200 rounded-full h-2.5">
-                                    <div
-                                        className="bg-yellow-500 h-2.5 rounded-full"
-                                        style={{ width: `${property.sustainability?.energyEfficiency || 0}%` }}
-                                    ></div>
-                                </div>
-                                <p className="text-sm text-gray-600 mt-1">Uses energy-efficient appliances and renewable energy sources like solar panels.</p>
-                            </div>
-
-                            {/* Water Conservation */}
-                            <div>
-                                <div className="flex items-center justify-between mb-2">
-                                    <span className="text-gray-700 font-medium">Water Conservation</span>
-                                    <div className="flex items-center gap-2">
-                                        <FaWater className="text-blue-500" />
-                                        <span className="font-semibold text-lg">{property.sustainability?.waterConservation || 'N/A'}</span>
-                                    </div>
-                                </div>
-                                <div className="w-full bg-gray-200 rounded-full h-2.5">
-                                    <div
-                                        className="bg-blue-500 h-2.5 rounded-full"
-                                        style={{ width: `${property.sustainability?.waterConservation || 0}%` }}
-                                    ></div>
-                                </div>
-                                <p className="text-sm text-gray-600 mt-1">Features water-saving fixtures, rainwater harvesting, and efficient irrigation systems.</p>
-                            </div>
-
-                            {/* Waste Management */}
-                            <div>
-                                <div className="flex items-center justify-between mb-2">
-                                    <span className="text-gray-700 font-medium">Waste Management</span>
-                                    <div className="flex items-center gap-2">
-                                        <FaRecycle className="text-green-600" />
-                                        <span className="font-semibold text-lg">{property.sustainability?.wasteManagement || 'N/A'}</span>
-                                    </div>
-                                </div>
-                                <div className="w-full bg-gray-200 rounded-full h-2.5">
-                                    <div
-                                        className="bg-green-600 h-2.5 rounded-full"
-                                        style={{ width: `${property.sustainability?.wasteManagement || 0}%` }}
-                                    ></div>
-                                </div>
-                                <p className="text-sm text-gray-600 mt-1">Provides composting facilities and comprehensive recycling programs.</p>
-                            </div>
-
-                            {/* Carbon Footprint */}
-                            <div>
-                                <div className="flex items-center justify-between mb-2">
-                                    <span className="text-gray-700 font-medium">Carbon Footprint</span>
-                                    <div className="flex items-center gap-2">
-                                        <FaTrashAlt className="text-red-500" />
-                                        <span className="font-semibold text-lg">{property.sustainability?.carbonFootprint || 'N/A'}</span>
-                                    </div>
-                                </div>
-                                <div className="w-full bg-gray-200 rounded-full h-2.5">
-                                    <div
-                                        className="bg-red-500 h-2.5 rounded-full"
-                                        style={{ width: `${property.sustainability?.carbonFootprint || 0}%` }}
-                                    ></div>
-                                </div>
-                                <p className="text-sm text-gray-600 mt-1">Measures the property's overall environmental impact and carbon emissions.</p>
-                            </div>
-                        </div>
-
-                        <div className="mt-6 p-3 bg-green-50 border border-green-200 rounded-lg text-sm text-gray-700">
-                            <p className="mb-1 font-medium text-green-700">Why This Matters:</p>
-                            <p>Choosing eco-friendly accommodations reduces your travel carbon footprint and supports sustainable tourism. Properties with high sustainability scores contribute to environmental conservation efforts.</p>
-                        </div>
-                    </div>
+                    {/* RAG Q&A over this stay's guest reviews */}
+                    <AskReviews listingId={id} />
                 </div>
 
                 {/* Extreme right: Summary Card */}
@@ -668,7 +555,7 @@ const PropertyDetails = () => {
                         </p>
                         {/* Proceed to Payment Button */}
                         <form onSubmit={handleBooking} className="mt-6">
-                            {error && <div className="text-red-500 mb-2">{error}</div>}
+                            {bookingError && <div className="mb-3 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{bookingError.message}</div>}
                             <button
                                 type="submit"
                                 className="w-full bg-green-600 text-white px-6 py-2 rounded hover:bg-green-700 transition"
@@ -676,6 +563,9 @@ const PropertyDetails = () => {
                                 Proceed to Payment
                             </button>
                         </form>
+                        {bookingError?.code === 'unavailable' && (
+                            <RadarJoin listing={property} startDate={rooms[0]?.startDate} endDate={rooms[0]?.endDate} className="mt-4" />
+                        )}
 
                         {/* Property Owner Information */}
                         <div className="mt-6 p-4 bg-blue-50 border border-blue-200 rounded-lg">

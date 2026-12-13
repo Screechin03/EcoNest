@@ -1,10 +1,127 @@
-@import url('https://fonts.googleapis.com/css2?family=Roboto+Slab:wght@400;700&display=swap');
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
-/* Import Roboto Slab from Google Fonts */
 
-/* Animation delay utilities */
+/* Fonts (Inter + Fraunces) are loaded with <link rel="preconnect"> in index.html,
+   which is faster than @import because it doesn't block CSS parsing. */
+
+@layer base {
+    html {
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        text-rendering: optimizeLegibility;
+        scroll-behavior: smooth;
+    }
+
+    body {
+        @apply bg-sand-50 text-ink font-sans;
+        font-feature-settings: 'cv11', 'ss01';
+    }
+
+    h1, h2, h3 {
+        @apply tracking-tight;
+    }
+
+    ::selection {
+        @apply bg-forest-200 text-forest-950;
+    }
+
+    :focus-visible {
+        @apply outline-none ring-2 ring-forest-500 ring-offset-2 ring-offset-sand-50;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+            animation-duration: 0.01ms !important;
+            transition-duration: 0.01ms !important;
+            scroll-behavior: auto !important;
+        }
+    }
+}
+
+@layer components {
+    .container-page {
+        @apply mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8;
+    }
+
+    .font-display {
+        font-variation-settings: 'SOFT' 50, 'WONK' 0;
+    }
+
+    .eyebrow {
+        @apply inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-forest-600;
+    }
+
+    .section-title {
+        @apply font-display text-3xl font-semibold leading-tight text-ink sm:text-4xl lg:text-5xl;
+    }
+
+    /* Buttons */
+    .btn {
+        @apply inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-60 active:scale-[0.98];
+    }
+    .btn-lg {
+        @apply px-7 py-3.5 text-base;
+    }
+    .btn-primary {
+        @apply btn bg-forest-800 text-white shadow-soft hover:bg-forest-900 hover:shadow-lift;
+    }
+    .btn-accent {
+        @apply btn bg-clay-500 text-white shadow-soft hover:bg-clay-600 hover:shadow-lift;
+    }
+    .btn-secondary {
+        @apply btn border border-ink/10 bg-white text-ink hover:border-ink/20 hover:bg-sand-100;
+    }
+    .btn-ghost {
+        @apply btn text-ink-soft hover:bg-ink/5 hover:text-ink;
+    }
+
+    /* Forms */
+    .label {
+        @apply mb-1.5 block text-sm font-medium text-ink;
+    }
+    .input {
+        @apply block w-full rounded-xl border border-ink/10 bg-white px-4 py-3 text-[15px] text-ink placeholder:text-ink-muted shadow-sm transition focus:border-forest-500 focus:outline-none focus:ring-4 focus:ring-forest-500/15;
+    }
+    .input-icon {
+        @apply pl-11;
+    }
+
+    /* Surfaces */
+    .card {
+        @apply rounded-3xl border border-ink/[0.06] bg-white shadow-soft;
+    }
+    .chip {
+        @apply inline-flex items-center gap-1.5 rounded-full border border-ink/10 bg-white px-3 py-1.5 text-xs font-medium text-ink-soft transition hover:border-forest-300 hover:bg-forest-50 hover:text-forest-800;
+    }
+    .badge {
+        @apply inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold;
+    }
+
+    .skeleton {
+        @apply rounded-xl bg-sand-100;
+        background-image: linear-gradient(90deg, transparent 0, rgba(255, 255, 255, 0.6) 50%, transparent 100%);
+        background-size: 400px 100%;
+        background-repeat: no-repeat;
+        animation: shimmer 1.4s linear infinite;
+    }
+
+    .glass {
+        @apply border border-white/40 bg-white/70 backdrop-blur-xl;
+    }
+
+    .text-gradient {
+        @apply bg-gradient-to-r from-forest-700 via-forest-500 to-clay-500 bg-clip-text text-transparent;
+    }
+}
+
+/* ---- Legacy utility classes still used by older pages ---- */
+
+/* Older pages opt into this; map it onto the new UI font so typography is consistent site-wide. */
+.roboto-slab {
+    font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+}
+
 .animation-delay-300 {
     animation-delay: 300ms;
 }
@@ -13,26 +130,6 @@
     animation-delay: 600ms;
 }
 
-
-/* Import Tiny5 if you have a font file or use a CDN, otherwise skip this */
-.tiny5-regular {
-    font-family: "Tiny5", sans-serif;
-    font-weight: 400;
-    font-style: normal;
-}
-
-/* Use Roboto Slab globally or as a utility */
-.roboto-slab {
-    font-family: 'Roboto Slab', serif;
-}
-
-.trapezium-navbar {
-    clip-path: polygon(0 1%, 100% 0, 98.1% 100%, 1.9% 100%);
-    border-radius: 2rem;
-    overflow: hidden;
-}
-
-/* Utility classes for better UI */
 .line-clamp-2 {
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -49,7 +146,6 @@
     overflow: hidden;
 }
 
-/* Scrollbar styling */
 .scrollbar-hide {
     -ms-overflow-style: none;
     scrollbar-width: none;
@@ -59,24 +155,15 @@
     display: none;
 }
 
-/* Enhanced animations */
 @keyframes pulse-soft {
-
-    0%,
-    100% {
-        opacity: 1;
-    }
-
-    50% {
-        opacity: 0.7;
-    }
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.7; }
 }
 
 .animate-pulse-soft {
     animation: pulse-soft 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
-/* Card hover effects */
 .card-hover-lift {
     transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
 }
@@ -84,4 +171,25 @@
 .card-hover-lift:hover {
     transform: translateY(-8px);
     box-shadow: 0 20px 40px rgba(0, 0, 0, 0.15);
+}
+
+/* Grain overlay for hero imagery */
+.grain::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.08;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* Leaflet controls use z-index up to 1000; keep them inside the map so they
+   never float above the fixed navbar or modals. */
+.leaflet-container {
+    isolation: isolate;
+}
+
+@keyframes carousel-progress {
+    from { width: 0; }
+    to { width: 100%; }
 }

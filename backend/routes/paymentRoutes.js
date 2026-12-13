@@ -1,26 +1,21 @@
 import express from 'express';
-import Razorpay from 'razorpay';
+import authMiddleware from '../middleware/authMiddleware.js';
+import { razorpay, simulated } from '../services/booking/payments.js';
 
 const router = express.Router();
 
-const razorpay = new Razorpay({
-    key_id: process.env.RAZORPAY_KEY_ID,
-    key_secret: process.env.RAZORPAY_KEY_SECRET,
-});
-
-// Create a Razorpay order
-router.post('/create-order', async (req, res) => {
+/**
+ * Legacy: create a bare Razorpay order. New checkouts use
+ * POST /api/bookings/:id/checkout, which prices the order on the server.
+ */
+router.post('/create-order', authMiddleware, async (req, res) => {
     const { amount, currency = 'INR', receipt = 'receipt#1' } = req.body;
     try {
-        const options = {
-            amount: amount * 100, // Amount in paise
-            currency,
-            receipt,
-        };
-        const order = await razorpay.orders.create(options);
+        if (simulated()) return res.json({ id: `sim_legacy_${Date.now()}`, amount: amount * 100, currency });
+        const order = await razorpay().orders.create({ amount: Math.round(amount * 100), currency, receipt });
         res.json(order);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(err.status || 500).json({ error: err.message || err.error?.description || 'Payment order failed' });
     }
 });
 

@@ -3,6 +3,7 @@
 This folder contains all the documentation for the Boulevard (formerly EcoNest) project. Below is a categorized list of all available documentation files.
 
 ## Project Overview
+- [Architecture](ARCHITECTURE.md) - Heartbeat, booking agent, co-living, holds, payments, email outbox, OTP sign-in, RAG, system design
 - [Project Description](PROJECT_DESCRIPTION.md) - Comprehensive overview of the application
 - [Developer Guide](DEVELOPER_GUIDE.md) - Getting started guide for developers
 - [Test Plan](TEST_PLAN.md) - Testing strategy and procedures

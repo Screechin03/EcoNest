@@ -1,356 +1,175 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { bookingAPI, paymentAPI } from './services/bookingService.js';
-import { FaCheckCircle, FaSpinner, FaCreditCard, FaCalendarAlt, FaMapMarkerAlt, FaHome } from 'react-icons/fa';    // Success Animation Component
-const SuccessAnimation = ({ bookingDetails }) => {
-    // Format the price correctly based on available data
-    const formatPrice = () => {
-        // Check all possible price fields in order of priority
-        const price = bookingDetails.totalAmount || bookingDetails.price || amount;
-        if (!price && price !== 0) return 'N/A';
-        return `₹${Number(price).toLocaleString()}`;
-    };
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { FiCalendar, FiMapPin, FiClock, FiLock, FiCheckCircle, FiAlertCircle, FiUsers, FiHome } from 'react-icons/fi';
+import { API_URL } from './config';
+import Seo from './components/Seo';
+import { formatINR } from './services/aiService';
 
-    console.log("Booking details in success animation:", bookingDetails);
+const auth = () => ({ 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token')}` });
+async function call(path, opts = {}) {
+    const res = await fetch(`${API_URL}${path}`, { headers: auth(), ...opts });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Something went wrong');
+    return data;
+}
+const fmt = (d) => new Date(d).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
 
-    return (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-            <div className="bg-white rounded-2xl shadow-2xl p-8 max-w-md w-full text-center">
-                {/* Success Animation */}
-                <div className="relative mb-6">
-                    <div className="w-20 h-20 mx-auto bg-green-100 rounded-full flex items-center justify-center animate-pulse">
-                        <FaCheckCircle className="text-4xl text-green-600 animate-bounce" />
-                    </div>
-                    <div className="absolute inset-0 w-20 h-20 mx-auto border-4 border-green-200 rounded-full animate-ping"></div>
-                </div>
+function useCountdown(until) {
+    const [now, setNow] = useState(Date.now());
+    useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+    if (!until) return null;
+    const ms = new Date(until).getTime() - now;
+    return ms > 0 ? `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}` : '0:00';
+}
 
-                <h2 className="text-2xl font-bold text-gray-800 mb-2">Booking Confirmed!</h2>
-                <p className="text-gray-600 mb-6">Your payment was successful and your booking has been confirmed.</p>
-
-                {/* Booking Details */}
-                {bookingDetails && (
-                    <div className="bg-gray-50 rounded-lg p-4 mb-6 text-left">
-                        <h3 className="font-semibold text-gray-800 mb-3 flex items-center gap-2">
-                            <FaHome className="text-green-600" />
-                            Booking Details
-                        </h3>
-                        <div className="space-y-2 text-sm">
-                            <div className="flex justify-between items-start">
-                                <span className="text-gray-600">Property:</span>
-                                <span className="font-medium text-right" style={{ maxWidth: '60%' }}>{bookingDetails.listing?.title || 'N/A'}</span>
-                            </div>
-                            <div className="flex justify-between items-start">
-                                <span className="text-gray-600">Location:</span>
-                                <span className="font-medium text-right" style={{ maxWidth: '60%' }}>{bookingDetails.listing?.location || 'N/A'}</span>
-                            </div>
-                            <div className="flex justify-between">
-                                <span className="text-gray-600">Check-in:</span>
-                                <span className="font-medium">{new Date(bookingDetails.startDate).toLocaleDateString()}</span>
-                            </div>
-                            <div className="flex justify-between">
-                                <span className="text-gray-600">Check-out:</span>
-                                <span className="font-medium">{new Date(bookingDetails.endDate).toLocaleDateString()}</span>
-                            </div>
-                            <div className="flex justify-between font-semibold">
-                                <span className="text-gray-800">Total Amount:</span>
-                                <span className="text-green-600">{formatPrice()}</span>
-                            </div>
-                            {bookingDetails.totalAmount === undefined && bookingDetails.price === undefined && (
-                                <div className="mt-2 text-xs text-orange-500">
-                                    Note: Using estimated amount from original booking
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                )}
-
-                <p className="text-sm text-gray-500 mb-4">
-                    You will be redirected to your bookings in a few seconds...
-                </p>
-
-                <div className="flex gap-3">
-                    <button
-                        onClick={() => window.location.href = '/my-bookings'}
-                        className="flex-1 bg-green-600 text-white py-3 px-4 rounded-lg hover:bg-green-700 transition font-medium"
-                    >
-                        View My Bookings
-                    </button>
-                    <button
-                        onClick={() => window.location.href = '/bookings'}
-                        className="flex-1 bg-gray-100 text-gray-700 py-3 px-4 rounded-lg hover:bg-gray-200 transition font-medium"
-                    >
-                        Book More
-                    </button>
-                </div>
-            </div>
-        </div>
-    );
-};
-
-const PaymentPage = ({ bookingId, amount }) => {
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState('');
-    const [success, setSuccess] = useState('');
-    const [bookingDetails, setBookingDetails] = useState(null);
+/**
+ * Checkout for a held booking (from the property page, the booking agent, or
+ * the "Review & pay" email). The order is priced and created on the server;
+ * confirmation sends Razorpay's signature for server-side verification.
+ */
+export default function PaymentPage({ bookingId: propId }) {
+    const params = useParams();
+    const bookingId = propId || params.bookingId;
     const navigate = useNavigate();
+    const [booking, setBooking] = useState(null);
+    const [status, setStatus] = useState('loading'); // loading | ready | paying | simulate | done | error
+    const [error, setError] = useState('');
+    const [order, setOrder] = useState(null);
+    const left = useCountdown(booking?.status === 'pending' ? booking.holdExpiresAt : null);
 
     useEffect(() => {
-        if (bookingId) {
-            fetchBookingDetails();
-        }
+        call(`/bookings/${bookingId}`)
+            .then((b) => { setBooking(b); setStatus(b.status === 'confirmed' ? 'done' : b.status === 'pending' ? 'ready' : 'error'); if (b.status === 'cancelled') setError('This booking was cancelled.'); })
+            .catch((e) => { setError(e.message === 'Booking not found' ? 'This hold has expired or was released.' : e.message); setStatus('error'); });
     }, [bookingId]);
 
-    useEffect(() => {
-        if (success) {
-            const timer = setTimeout(() => {
-                navigate('/my-bookings');
-            }, 5000);
-            return () => clearTimeout(timer);
-        }
-    }, [success, navigate]);
-
-    const fetchBookingDetails = async () => {
+    const confirm = async (payload) => {
         try {
-            const details = await bookingAPI.getBookingDetails(bookingId);
-            setBookingDetails(details);
-        } catch (err) {
-            console.error('Failed to fetch booking details:', err);
+            const res = await call(`/bookings/${bookingId}/confirm-payment-order`, { method: 'POST', body: JSON.stringify(payload) });
+            setBooking((b) => ({ ...b, ...res.bookings?.[0], listing: b.listing, status: 'confirmed', groupTotal: res.totalAmount, count: res.totalBookings }));
+            setStatus('done');
+        } catch (e) {
+            setError(`Payment received but confirmation failed: ${e.message}. Contact support with booking ${bookingId}.`);
+            setStatus('error');
         }
     };
 
-    const handlePayment = async () => {
-        setLoading(true);
-        setError('');
-        setSuccess('');
-
+    const pay = async () => {
+        setStatus('paying'); setError('');
         try {
-            // Create payment order
-            const order = await paymentAPI.createPaymentOrder(amount);
-
-            // Add a delay with loading animation to improve UX
-            await new Promise(resolve => setTimeout(resolve, 1500));
-
-            const razorpayKey = import.meta.env.VITE_APP_RAZORPAY_KEY_ID || "rzp_test_CfHijwdCzAevEK";
-            const options = {
-                key: razorpayKey,
-                amount: order.amount,
-                currency: order.currency,
-                order_id: order.id,
-                handler: async function (response) {
-                    try {
-                        // Confirm all bookings with the same payment order (handles multiple rooms)
-                        const confirmedPayment = await bookingAPI.confirmPaymentOrder(bookingId, {
-                            paymentId: response.razorpay_payment_id,
-                        });
-
-                        // Set booking details to the first confirmed booking for display
-                        const firstBooking = confirmedPayment.bookings?.[0] || {};
-
-                        // Add totalAmount from server response if available
-                        if (confirmedPayment.totalAmount) {
-                            firstBooking.totalAmount = confirmedPayment.totalAmount;
-                        }
-
-                        // Log to check if total amount is coming through correctly
-                        console.log("Payment confirmation response:", confirmedPayment);
-                        console.log("First booking with total amount:", firstBooking);
-
-                        setBookingDetails(firstBooking);
-
-                        // Show success message with multiple booking info
-                        const totalBookings = confirmedPayment.totalBookings || 1;
-                        setSuccess(`Payment successful! ${totalBookings} booking${totalBookings > 1 ? 's' : ''} confirmed.`);
-                    } catch (err) {
-                        setError('Payment was successful but booking confirmation failed: ' + err.message);
-                        // Cleanup pending booking on failure
-                        try {
-                            await bookingAPI.markPaymentFailed(bookingId);
-                        } catch (cleanupErr) {
-                            console.error('Failed to cleanup pending booking:', cleanupErr);
-                        }
-                    }
-                },
-                modal: {
-                    ondismiss: async function () {
-                        // Payment modal was closed without completion
-                        setError('Payment was cancelled. Please try again.');
-                        // Cleanup pending booking
-                        try {
-                            await bookingAPI.markPaymentFailed(bookingId);
-                        } catch (cleanupErr) {
-                            console.error('Failed to cleanup pending booking:', cleanupErr);
-                        }
-                    }
-                },
-                prefill: {
-                    email: JSON.parse(localStorage.getItem('user'))?.email || '',
-                },
-                theme: { color: '#38a169' },
-            };
-
-            const rzp = new window.Razorpay(options);
+            const o = await call(`/bookings/${bookingId}/checkout`, { method: 'POST' });
+            setOrder(o);
+            if (o.simulated) { setStatus('simulate'); return; }
+            if (!window.Razorpay) throw new Error('Payment window failed to load. Refresh and try again.');
+            const user = JSON.parse(localStorage.getItem('user') || '{}');
+            const rzp = new window.Razorpay({
+                key: o.keyId, amount: o.amount, currency: o.currency, order_id: o.orderId,
+                name: 'Boulevard', description: booking.listing?.title,
+                prefill: { email: user.email, name: user.name }, theme: { color: '#1B3B2D' },
+                handler: (r) => confirm({ paymentId: r.razorpay_payment_id, orderId: r.razorpay_order_id, signature: r.razorpay_signature }),
+                modal: { ondismiss: () => setStatus('ready') }, // the hold stays: they can try again
+            });
+            rzp.on('payment.failed', (r) => { setError(r.error?.description || 'Payment failed. You can try again.'); setStatus('ready'); });
             rzp.open();
-        } catch (err) {
-            setError(err.message);
+        } catch (e) {
+            setError(e.message); setStatus('ready');
         }
-        setLoading(false);
     };
+
+    const release = async () => {
+        await call(`/bookings/${bookingId}/payment-failed`, { method: 'POST' }).catch(() => {});
+        navigate(booking?.listing?._id ? `/listing/${booking.listing._id}` : '/');
+    };
+
+    const details = useMemo(() => {
+        if (!booking) return null;
+        const nights = Math.max(1, Math.round((new Date(booking.endDate) - new Date(booking.startDate)) / 86400000));
+        return { nights, what: booking.type === 'room' ? `${booking.rooms} room${booking.rooms > 1 ? 's' : ''} · co-living` : 'Entire home' };
+    }, [booking]);
 
     return (
-        <>
-            <div className="max-w-2xl mx-auto mt-24 p-8">
-                <div className="bg-white rounded-xl shadow-lg p-8">
-                    {/* Header */}
-                    <div className="text-center mb-6">
-                        <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                            <FaCreditCard className="text-2xl text-green-600" />
-                        </div>
-                        <h2 className="text-2xl font-bold text-gray-900 mb-2">Complete Your Payment</h2>
-                        <p className="text-gray-600">Secure payment powered by Razorpay</p>
-                    </div>
+        <div className="container-page max-w-5xl pb-20 pt-28">
+            <Seo title="Checkout" noindex />
+            {status === 'loading' && <div className="skeleton h-80 rounded-4xl" />}
 
-                    {/* Booking Summary */}
-                    {bookingDetails && (
-                        <div className="bg-blue-50 rounded-lg p-6 mb-6 border border-blue-200">
-                            <h3 className="font-semibold text-gray-800 mb-4 flex items-center gap-2">
-                                <FaHome className="text-blue-600" />
-                                Booking Summary
-                            </h3>
-                            <div className="space-y-3">
-                                <div className="flex justify-between items-start">
-                                    <span className="text-gray-600">Property:</span>
-                                    <span className="font-medium text-right">{bookingDetails.listing?.title || 'N/A'}</span>
-                                </div>
-                                <div className="flex justify-between items-start">
-                                    <span className="text-gray-600 flex items-center gap-1">
-                                        <FaMapMarkerAlt className="text-red-500" />
-                                        Location:
-                                    </span>
-                                    <span className="font-medium text-right" style={{ maxWidth: '60%' }}>{bookingDetails.listing?.location || 'N/A'}</span>
-                                </div>
-                                <div className="flex justify-between items-center">
-                                    <span className="text-gray-600 flex items-center gap-1">
-                                        <FaCalendarAlt className="text-green-600" />
-                                        Check-in:
-                                    </span>
-                                    <span className="font-medium">{new Date(bookingDetails.startDate).toLocaleDateString()}</span>
-                                </div>
-                                <div className="flex justify-between items-center">
-                                    <span className="text-gray-600 flex items-center gap-1">
-                                        <FaCalendarAlt className="text-red-600" />
-                                        Check-out:
-                                    </span>
-                                    <span className="font-medium">{new Date(bookingDetails.endDate).toLocaleDateString()}</span>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Amount Section */}
-                    <div className="bg-gray-50 rounded-lg p-6 mb-6">
-                        <div className="flex justify-between items-center">
-                            <span className="text-lg text-gray-700">Total Amount:</span>
-                            <span className="text-2xl font-bold text-green-600">₹{amount?.toLocaleString()}</span>
-                        </div>
-                        <p className="text-sm text-gray-500 mt-2">
-                            This amount includes all taxes and fees
-                        </p>
-                    </div>
-
-                    {/* Error Message */}
-                    {error && (
-                        <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-6">
-                            <div className="flex items-center">
-                                <svg className="w-5 h-5 text-red-400 mr-2" fill="currentColor" viewBox="0 0 20 20">
-                                    <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
-                                </svg>
-                                <span className="text-red-700">{error}</span>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Success Message (replaced by modal) */}
-                    {success && !bookingDetails && (
-                        <div className="bg-green-50 border border-green-200 rounded-lg p-4 mb-6">
-                            <div className="flex items-center">
-                                <FaCheckCircle className="text-green-400 mr-2" />
-                                <span className="text-green-700">{success}</span>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Waiting Animation */}
-                    {loading && (
-                        <div className="bg-blue-50 border border-blue-200 rounded-lg p-6 mb-6 text-center">
-                            <div className="flex flex-col items-center justify-center">
-                                <div className="w-16 h-16 border-4 border-t-blue-500 border-blue-200 rounded-full animate-spin mb-4"></div>
-                                <p className="text-blue-800 font-medium">Preparing your payment gateway...</p>
-                                <p className="text-blue-600 text-sm mt-2">Please wait, you'll be redirected shortly</p>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Payment Button */}
-                    <form onSubmit={e => { e.preventDefault(); handlePayment(); }}>
-                        <button
-                            type="submit"
-                            disabled={loading || success}
-                            className={`w-full py-3 px-6 rounded-lg font-medium transition flex items-center justify-center gap-2 ${loading || success
-                                ? 'bg-gray-400 cursor-not-allowed'
-                                : 'bg-green-600 hover:bg-green-700 active:bg-green-800'
-                                } text-white`}
-                        >
-                            {loading ? (
-                                <>
-                                    <FaSpinner className="animate-spin" />
-                                    <span className="relative">
-                                        Processing Payment
-                                        <span className="absolute inline-flex">
-                                            <span className="animate-ping-slow">.</span>
-                                            <span className="animate-ping-slow animation-delay-300">.</span>
-                                            <span className="animate-ping-slow animation-delay-600">.</span>
-                                        </span>
-                                    </span>
-                                </>
-                            ) : success ? (
-                                <>
-                                    <FaCheckCircle />
-                                    Payment Completed ✓
-                                </>
-                            ) : (
-                                <>
-                                    <FaCreditCard />
-                                    Pay Securely with Razorpay
-                                </>
-                            )}
-                        </button>
-                    </form>
-
-                    {/* Security Notice */}
-                    <div className="mt-6 text-center">
-                        <p className="text-sm text-gray-500">
-                            🔒 Your payment information is secure and encrypted
-                        </p>
-                    </div>
-
-                    {/* Back Button */}
-                    <div className="mt-4 text-center">
-                        <button
-                            onClick={() => navigate('/bookings')}
-                            className="text-gray-500 hover:text-gray-700 text-sm"
-                        >
-                            ← Back to Properties
-                        </button>
-                    </div>
+            {status === 'error' && !booking?.listing && (
+                <div className="card mx-auto max-w-lg p-8 text-center">
+                    <FiAlertCircle className="mx-auto text-3xl text-clay-600" />
+                    <h1 className="mt-3 font-display text-2xl">{error}</h1>
+                    <Link to="/concierge" className="btn-primary mt-6">Find another stay</Link>
                 </div>
-            </div>
-
-            {/* Success Animation Modal */}
-            {success && bookingDetails && (
-                <SuccessAnimation bookingDetails={bookingDetails} />
             )}
-        </>
-    );
-};
 
-export default PaymentPage;
+            {booking?.listing && (
+                <div className="grid gap-8 lg:grid-cols-[1.2fr_1fr]">
+                    <section className="card overflow-hidden">
+                        <img src={booking.listing.images?.[0]} alt="" className="h-56 w-full object-cover" />
+                        <div className="p-7">
+                            <p className="eyebrow">{status === 'done' ? 'Confirmed' : 'Your hold'}</p>
+                            <h1 className="mt-2 font-display text-3xl font-semibold">{booking.listing.title}</h1>
+                            <p className="mt-1 flex items-center gap-1.5 text-ink-muted"><FiMapPin /> {booking.listing.location}</p>
+                            <dl className="mt-6 grid gap-4 sm:grid-cols-3">
+                                <Fact icon={<FiCalendar />} label="Dates" value={`${fmt(booking.startDate)} → ${fmt(booking.endDate)}`} />
+                                <Fact icon={<FiHome />} label="Booking" value={details.what} />
+                                <Fact icon={<FiUsers />} label="Nights" value={details.nights} />
+                            </dl>
+                            {booking.type === 'room' && (
+                                <p className="mt-6 rounded-2xl bg-forest-50 p-4 text-sm text-forest-900 ring-1 ring-forest-200">
+                                    You’re booking a private room. Other rooms in this home may be booked by other guests for overlapping dates; you’ll share common areas.
+                                </p>
+                            )}
+                        </div>
+                    </section>
+
+                    <aside className="card h-fit p-7">
+                        {status === 'done' ? (
+                            <div className="text-center">
+                                <span className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-forest-100 text-3xl text-forest-700"><FiCheckCircle /></span>
+                                <h2 className="mt-4 font-display text-2xl font-semibold">You’re booked!</h2>
+                                <p className="mt-2 text-ink-soft">A confirmation email is on its way, and the host has been notified.</p>
+                                <Link to="/my-bookings" className="btn-primary btn-lg mt-6 w-full">View my trips</Link>
+                            </div>
+                        ) : (
+                            <>
+                                <div className="flex items-baseline justify-between">
+                                    <span className="text-ink-soft">Total</span>
+                                    <span className="font-display text-4xl font-semibold">{formatINR(booking.price)}</span>
+                                </div>
+                                <p className="mt-1 text-right text-xs text-ink-muted">{formatINR(Math.round(booking.price / details.nights))} × {details.nights} night{details.nights > 1 ? 's' : ''}</p>
+                                {left && (
+                                    <p className={`mt-6 flex items-center gap-2 rounded-xl px-4 py-3 text-sm ${left === '0:00' ? 'bg-red-50 text-red-700' : 'bg-clay-50 text-clay-800'}`}>
+                                        <FiClock /> {left === '0:00' ? 'Hold expired. You can still try to pay if the dates are free.' : <>Held for you for <strong className="tabular-nums">{left}</strong></>}
+                                    </p>
+                                )}
+                                {error && <p role="alert" className="mt-4 flex gap-2 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700"><FiAlertCircle className="mt-0.5 shrink-0" />{error}</p>}
+
+                                {status === 'simulate' ? (
+                                    <div className="mt-6 rounded-2xl border border-dashed border-clay-300 p-4">
+                                        <p className="text-sm font-medium">Test mode</p>
+                                        <p className="mt-1 text-xs text-ink-muted">PAYMENTS_MODE=simulate is on, so no money moves. Order {order?.orderId}.</p>
+                                        <button className="btn-accent mt-4 w-full" onClick={() => confirm({ paymentId: `pay_sim_${Date.now()}`, orderId: order.orderId, signature: 'simulated' })}>
+                                            Simulate successful payment
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <button className="btn-primary btn-lg mt-6 w-full" onClick={pay} disabled={status === 'paying'}>
+                                        <FiLock /> {status === 'paying' ? 'Opening secure checkout…' : `Pay ${formatINR(booking.price)}`}
+                                    </button>
+                                )}
+                                <button onClick={release} className="btn-ghost mt-2 w-full text-sm">Release this hold</button>
+                                <p className="mt-4 text-center text-xs text-ink-muted">Secure payment by Razorpay. The amount is set by Boulevard’s servers.</p>
+                            </>
+                        )}
+                    </aside>
+                </div>
+            )}
+        </div>
+    );
+}
+
+const Fact = ({ icon, label, value }) => (
+    <div className="rounded-2xl bg-sand-100 p-4">
+        <dt className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-ink-muted">{icon}{label}</dt>
+        <dd className="mt-1 font-medium">{value}</dd>
+    </div>
+);

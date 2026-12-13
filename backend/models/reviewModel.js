@@ -31,25 +31,25 @@ const reviewSchema = new mongoose.Schema({
     sustainability: {
         energyEfficiency: {
             type: Number,
-            min: 1,
+            min: 0, // 0 = not rated (the review form makes eco ratings optional)
             max: 5,
             default: 0
         },
         waterConservation: {
             type: Number,
-            min: 1,
+            min: 0, // 0 = not rated (the review form makes eco ratings optional)
             max: 5,
             default: 0
         },
         wasteManagement: {
             type: Number,
-            min: 1,
+            min: 0, // 0 = not rated (the review form makes eco ratings optional)
             max: 5,
             default: 0
         },
         carbonFootprint: {
             type: Number,
-            min: 1,
+            min: 0, // 0 = not rated (the review form makes eco ratings optional)
             max: 5,
             default: 0
         }
