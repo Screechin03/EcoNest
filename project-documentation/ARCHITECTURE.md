@@ -152,6 +152,22 @@ Per-page `<title>`/meta/canonical/OG via `<Seo>`, JSON-LD (WebSite SearchAction,
 - API: `POST/GET /api/radar/watches`, `DELETE /api/radar/watches/:id`, `POST /api/radar/watches/:id/resume`, `GET /api/radar/demand/:listingId`.
 - UI: a "Join the waitlist" card appears when dates are taken (on the property page and in the co-living panel). `/radar` shows each watch's place in line, live holds with a countdown, and city-wide watching.
 
+## 13. Fidelity score: the Python scorer *(the score is not a star average)*
+
+- **What it measures:** how reliably a home delivers what its listing and price led guests to expect. The model is LAED (loss-averse expectation disconfirmation). The formula, validation results and references are in [`scorer/README.md`](../scorer/README.md).
+- **Split of work:** the scorer (`scorer/`, Python) reads reviews and private post-stay feedback with a local Qwen model, scores every home and writes `propertyscores`. The API (`/api/scores/*`, `withFidelity` on listings) only reads them, so Render's 512 MB free instance never loads a model.
+- **Where it runs:** nightly in GitHub Actions (`.github/workflows/scorer.yml`, Ollama + `qwen3:4b`, needs the `MONGODB_URI` secret), or as a long-running `serve` on any machine. Set `SCORER_URL` on the API to nudge it after new feedback.
+- **Hosts** see more than guests: on the Hosting page, the score, the five areas, which listing promises guests confirmed or contradicted, and "what would raise it".
+- **Guests** feed it from Trips ("How was it?", private) and from public reviews. Reviews require a paid stay at that home that has begun.
+
+## 14. Cancellations and refunds
+
+- Guest cancel (`DELETE /api/bookings/:id`) and host cancel or decline (`PATCH /api/bookings/:id/reject`) go through one service, `services/booking/cancellation.js`.
+- The booking is claimed with a conditional update before any money moves. A double click, a retry, or a guest and host cancelling together refund it once.
+- A paid booking is marked `refund.status: due` in the same update. If Razorpay fails, the janitor retries it every minute until it is `done`.
+- Emails (guest and host, in the branded layout) carry dedupe keys. An unpaid hold the guest lets go sends nothing.
+- There is no host "approve": a booking is confirmed only by its payment.
+
 ## Tests
 
 `cd backend && npm test` runs 34 unit tests: BM25, query parsing, caches, rate limiter, insights, room inventory, date parsing, Razorpay signatures, OTP hashing, mail backoff and Stay Radar matching (date windows, overlap, budget, capacity).

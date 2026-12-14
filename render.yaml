@@ -42,12 +42,20 @@ services:
       # Keep-alive heartbeat (the GitHub Action sends the same token)
       - key: HEARTBEAT_TOKEN
         sync: false
-      # AI concierge + booking agent (optional: without a key the rule-based planner runs)
+      # AI concierge, review Q&A and booking agent (optional: without a key the rule-based planner runs).
+      # Set either or both; AI_PROVIDERS picks the order (default gemini,claude).
+      - key: GEMINI_API_KEY
+        sync: false
       - key: ANTHROPIC_API_KEY
         sync: false
       - key: FRONTEND_URL
         value: https://boulevard-frontend.onrender.com
-      # Mail: SMTP_URL (or SMTP_HOST/PORT/USER/PASS) takes priority over EMAIL_USER/EMAIL_PASS
+      # Mail: free Render services can't use SMTP, so set BREVO_API_KEY (or RESEND_API_KEY) and MAIL_FROM.
+      # SMTP_URL / EMAIL_USER+EMAIL_PASS only work locally or on a paid instance.
+      - key: BREVO_API_KEY
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
       - key: SMTP_URL
         sync: false
       - key: MAIL_FROM
