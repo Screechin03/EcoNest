@@ -1,0 +1,109 @@
+name: Fidelity scorer
+
+# Runs the Python scorer (scorer/) outside Render. The free Render instance
+# has 512 MB and no GPU, so the API only reads the scores; this job writes them.
+#
+#   test   - on every change to scorer/ (and before each nightly run): pytest,
+#            including the check that frontend/src/utils/claims.js is in sync.
+#   score  - nightly and on demand: start Ollama with Qwen3 4B on the runner,
+#            read new reviews and post-stay feedback, then re-score every home.
+#
+# Required repository secret (Settings > Secrets and variables > Actions):
+#   MONGODB_URI   - same connection string Render uses
+# Optional repository variables:
+#   SCORER_OLLAMA_MODEL - default qwen3:4b
+#   SCORER_BATCH        - texts read per run, default 200 (bounds the run time)
+
+on:
+  schedule:
+    - cron: '30 21 * * *'   # 03:00 IST, when traffic is lowest
+  workflow_dispatch:
+    inputs:
+      extractor:
+        description: 'ollama (Qwen, slower, better) or heuristic (rules, seconds)'
+        required: false
+        default: ollama
+  push:
+    paths: ['scorer/**', 'frontend/src/utils/claims.js', '.github/workflows/scorer.yml']
+  pull_request:
+    paths: ['scorer/**', 'frontend/src/utils/claims.js', '.github/workflows/scorer.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scorer-${{ github.event_name == 'pull_request' && github.head_ref || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: scorer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: scorer/uv.lock
+      - run: uv sync --frozen --group dev
+      - run: uv run pytest -q
+      - name: Synthetic validation (sanity check, no database)
+        run: uv run python -m boulevard_scorer simulate --seeds 2 --homes 120
+
+  score:
+    needs: test
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      HAS_MONGODB_URI: ${{ secrets.MONGODB_URI != '' }}
+      EXTRACTOR: ${{ github.event.inputs.extractor || 'ollama' }}
+      SCORER_OLLAMA_MODEL: ${{ vars.SCORER_OLLAMA_MODEL || 'qwen3:4b' }}
+      SCORER_BATCH: ${{ vars.SCORER_BATCH || '200' }}
+      OLLAMA_MODELS: ${{ github.workspace }}/.ollama-models
+    steps:
+      - name: Skip without a database
+        if: env.HAS_MONGODB_URI != 'true'
+        run: echo "::warning::MONGODB_URI secret is not set; nothing to score."
+
+      - uses: actions/checkout@v4
+        if: env.HAS_MONGODB_URI == 'true'
+
+      - uses: astral-sh/setup-uv@v5
+        if: env.HAS_MONGODB_URI == 'true'
+        with:
+          enable-cache: true
+          cache-dependency-glob: scorer/uv.lock
+
+      - name: Restore model weights
+        if: env.HAS_MONGODB_URI == 'true' && env.EXTRACTOR == 'ollama'
+        uses: actions/cache@v4
+        with:
+          path: .ollama-models
+          key: ollama-${{ env.SCORER_OLLAMA_MODEL }}
+
+      - name: Start Ollama
+        if: env.HAS_MONGODB_URI == 'true' && env.EXTRACTOR == 'ollama'
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama 2>/dev/null || true   # run our own server so OLLAMA_MODELS (the cached dir) is used
+          mkdir -p "$OLLAMA_MODELS"
+          nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:11434/api/version && break; sleep 1; done
+          ollama pull "$SCORER_OLLAMA_MODEL"
+
+      - name: Read new reviews and re-score every home
+        if: env.HAS_MONGODB_URI == 'true'
+        working-directory: scorer
+        env:
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+        run: |
+          uv sync --frozen
+          uv run python -m boulevard_scorer run --extractor "$EXTRACTOR" --batch "$SCORER_BATCH"
+
+      - name: Ollama log
+        if: failure() && env.EXTRACTOR == 'ollama'
+        run: tail -n 80 "$RUNNER_TEMP/ollama.log" || true

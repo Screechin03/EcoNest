@@ -1,0 +1,26 @@
+[project]
+name = "boulevard-scorer"
+version = "0.1.0"
+description = "Property scoring and ranking service for Boulevard: local-LLM review understanding plus a Bayesian scoring model."
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "pymongo>=4.8",
+    "pydantic>=2.7",
+    "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+# Apple silicon: run Qwen locally through MLX
+mlx = ["mlx-lm>=0.20"]
+
+[dependency-groups]
+dev = ["pytest>=8", "mongomock>=4.1"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
