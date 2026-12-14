@@ -87,3 +87,12 @@ def test_private_feedback_notes_are_never_quoted(db):
     run_once(db, HeuristicExtractor())
     for s in db.propertyscores.find():
         assert "SECRET" not in str(s.get("highlights")) and "SECRET" not in str(s.get("blurb"))
+
+
+def test_connect_uses_the_uri_database_or_mongoose_default(monkeypatch):
+    from boulevard_scorer.pipeline import connect
+    monkeypatch.delenv("MONGODB_DB", raising=False)
+    assert connect("mongodb://127.0.0.1:1/econest").name == "econest"
+    assert connect("mongodb://127.0.0.1:1/?retryWrites=true").name == "test"
+    monkeypatch.setenv("MONGODB_DB", "boulevard")
+    assert connect("mongodb://127.0.0.1:1/").name == "boulevard"

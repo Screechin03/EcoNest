@@ -57,6 +57,7 @@ uv run python -m boulevard_scorer claims-js > ../frontend/src/utils/claims.js   
 | Variable | Default | |
 |---|---|---|
 | `MONGODB_URI` | `mongodb://127.0.0.1:27017/econest` | same database as the API |
+| `MONGODB_DB` | the database in the URI, else `test` | only if the URI names no database and the API uses something other than Mongoose's default |
 | `SCORER_EXTRACTOR` | `auto` | `mlx` (Apple silicon), `ollama`, `heuristic` (rules, no model), or `auto` to try them in that order |
 | `SCORER_MLX_MODEL` | `mlx-community/Qwen3-8B-4bit` | install with `uv sync --extra mlx` |
 | `SCORER_OLLAMA_MODEL` | `qwen3:4b` | `ollama pull qwen3:4b` |

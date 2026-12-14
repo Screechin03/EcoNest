@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import time
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
@@ -35,8 +36,9 @@ ISSUE_LABELS = {"noise": "noise", "cleanliness": "cleanliness", "wifi": "wifi", 
 
 
 def connect(uri: str) -> Database:
+    """The database named in the URI; without one, Mongoose's default ("test"), so the scorer reads what the API wrote."""
     client = MongoClient(uri, tz_aware=True, serverSelectionTimeoutMS=10_000)
-    return client.get_default_database()
+    return client.get_default_database(default=os.environ.get("MONGODB_DB") or "test")
 
 
 def ensure_indexes(db: Database) -> None:
