@@ -1,810 +1,401 @@
-import React, { useEffect, useState } from 'react';
-import PropertyDetails from './PropertyDetails';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { DateRange } from 'react-date-range';
 import 'react-date-range/dist/styles.css';
 import 'react-date-range/dist/theme/default.css';
-import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
-import { FaMapMarkerAlt, FaMap, FaTimes, FaStar } from 'react-icons/fa';
-import TagDisplay from './components/TagDisplay';
-import TagFilter from './components/TagFilter';
-import PopularTags from './components/PopularTags';
-import TagCount from './components/TagCount';
-import { validateTags, calculatePopularTags } from './utils/tagUtils';
-import { API_URL } from './config';
-
-// Fix for default markers in React Leaflet
 import L from 'leaflet';
-delete L.Icon.Default.prototype._getIconUrl;
-L.Icon.Default.mergeOptions({
-    iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png',
-    iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon.png',
-    shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
-});
+import { FiSearch, FiMinus, FiPlus, FiMap, FiList, FiSliders, FiX } from 'react-icons/fi';
+import ListingCard, { ListingCardSkeleton } from './components/ListingCard';
+import Seo from './components/Seo';
+import { API_URL } from './config';
+import { formatINR } from './services/aiService';
+import { coordsOf } from './utils/geo';
 
-// Helper to get coordinates from location string
-const getCoordinatesFromLocation = (location) => {
-    // Simple geocoding for common Indian cities (in a real app, use a proper geocoding service)
-    const locationMap = {
-        'mumbai': [19.0760, 72.8777],
-        'delhi': [28.6139, 77.2090],
-        'bangalore': [12.9716, 77.5946],
-        'chennai': [13.0827, 80.2707],
-        'hyderabad': [17.3850, 78.4867],
-        'pune': [18.5204, 73.8567],
-        'kolkata': [22.5726, 88.3639],
-        'ahmedabad': [23.0225, 72.5714],
-        'jaipur': [26.9124, 75.7873],
-        'surat': [21.1702, 72.8311],
-    };
+const iso = (d) => {
+    const x = new Date(d);
+    return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+};
+const shortDate = (d) => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const nightsBetween = (a, b) => (a && b ? Math.max(0, Math.round((new Date(b) - new Date(a)) / 86_400_000)) : 0);
 
-    const locationLower = location.toLowerCase();
-    for (const [city, coords] of Object.entries(locationMap)) {
-        if (locationLower.includes(city)) {
-            return coords;
-        }
-    }
-
-    // Default to Mumbai if location not found
-    return [19.0760, 72.8777];
+const SORTS = {
+    recommended: { label: 'Recommended', hint: 'Ranked by Fidelity' },
+    price_asc: { label: 'Price: low to high' },
+    price_desc: { label: 'Price: high to low' },
+    rating: { label: 'Guest rating' },
 };
 
-// Reusable BookingBar component (similar to PropertyDetails)
-const FilterBar = ({ rooms, setRooms, onSearch, tags, selectedTags, setSelectedTags, searchFilters, setSearchFilters }) => {
-    const today = new Date();
-    const tomorrow = new Date();
-    tomorrow.setDate(today.getDate() + 1);
+function usePopover() {
+    const [open, setOpen] = useState(null);
+    const ref = useRef(null);
+    useEffect(() => {
+        if (!open) return undefined;
+        const down = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(null); };
+        const key = (e) => { if (e.key === 'Escape') setOpen(null); };
+        document.addEventListener('mousedown', down);
+        document.addEventListener('keydown', key);
+        return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key); };
+    }, [open]);
+    return { open, setOpen, ref };
+}
 
-    // Track which room's date picker is open
-    const [openPickerIdx, setOpenPickerIdx] = useState(null);
+/* ------------------------------------------------------------------ search bar */
 
-    const handleRoomChange = (idx, field, value) => {
-        setRooms(rooms =>
-            rooms.map((room, i) =>
-                i === idx ? { ...room, [field]: value } : room
-            )
-        );
-    };
-
-    const handleDateRangeChange = (idx, ranges) => {
-        const { startDate, endDate } = ranges.selection;
-        handleRoomChange(idx, 'startDate', startDate);
-        handleRoomChange(idx, 'endDate', endDate);
-    };
-
-    const handleTagToggle = (tag) => {
-        // Toggle tag selection with proper normalization
-        const normalizedTag = tag.trim();
-        if (!normalizedTag) return;
-
-        setSelectedTags(prev => {
-            // If tag already exists, remove it (toggle behavior)
-            if (prev.includes(normalizedTag)) {
-                return prev.filter(t => t !== normalizedTag);
-            }
-            // Otherwise add it
-            return [...prev, normalizedTag];
-        });
-    };
-
-    const handleFilterChange = (field, value) => {
-        setSearchFilters(prev => ({
-            ...prev,
-            [field]: value
-        }));
-    };
-
-    // Format date as "7 Apr"
-    const formatShortDate = d => d ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
-
-    return (
-        <div className="w-full bg-white rounded-xl border border-indigo-200 flex flex-col gap-4 px-4 py-6 mb-8 shadow-sm">
-            {/* Search Filters Row */}
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 pb-4 border-b">
-                <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Location</label>
-                    <input
-                        type="text"
-                        placeholder="Enter city or area"
-                        value={searchFilters.location}
-                        onChange={(e) => handleFilterChange('location', e.target.value)}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                </div>
-                <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Property Type</label>
-                    <select
-                        value={searchFilters.propertyType}
-                        onChange={(e) => handleFilterChange('propertyType', e.target.value)}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    >
-                        <option value="">All Types</option>
-                        <option value="apartment">Apartment</option>
-                        <option value="villa">Villa</option>
-                        <option value="house">House</option>
-                        <option value="studio">Studio</option>
-                        <option value="penthouse">Penthouse</option>
-                    </select>
-                </div>
-                <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Min Price</label>
-                    <input
-                        type="number"
-                        placeholder="₹ Min"
-                        value={searchFilters.minPrice}
-                        onChange={(e) => handleFilterChange('minPrice', e.target.value)}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                </div>
-                <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Max Price</label>
-                    <input
-                        type="number"
-                        placeholder="₹ Max"
-                        value={searchFilters.maxPrice}
-                        onChange={(e) => handleFilterChange('maxPrice', e.target.value)}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                </div>
-            </div>
-            {/* Date and Guest Selection */}
-            {rooms.map((room, idx) => (
-                <div key={idx} className="flex flex-col md:flex-row md:items-center gap-4 w-full relative">
-                    <div className="flex items-center gap-2">
-                        <span className="font-semibold mr-2">Search for</span>
-                        <select
-                            className="bg-transparent outline-none font-medium"
-                            value={room.adults}
-                            onChange={e => handleRoomChange(idx, 'adults', Number(e.target.value))}
-                        >
-                            {[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>{n} Adults</option>)}
-                        </select>
-                        <select
-                            className="bg-transparent outline-none font-medium"
-                            value={room.children}
-                            onChange={e => handleRoomChange(idx, 'children', Number(e.target.value))}
-                        >
-                            {[0, 1, 2, 3, 4, 5].map(n => <option key={n} value={n}>{n} Children</option>)}
-                        </select>
-                        {/* Date Range Button */}
-                        <button
-                            type="button"
-                            className="ml-2 px-3 py-1 border rounded bg-gray-50 hover:bg-gray-100 font-medium text-indigo-700"
-                            onClick={() => setOpenPickerIdx(openPickerIdx === idx ? null : idx)}
-                        >
-                            {formatShortDate(room.startDate ? new Date(room.startDate) : today)}
-                            {' '}
-                            <span className="mx-1">{'>'}</span>
-                            {' '}
-                            {formatShortDate(room.endDate ? new Date(room.endDate) : tomorrow)}
-                        </button>
-                        {rooms.length > 1 && (
-                            <button
-                                className="ml-2 text-gray-400 hover:text-red-500"
-                                onClick={() => setRooms(rooms => rooms.length > 1 ? rooms.filter((_, i) => i !== idx) : rooms)}
-                                type="button"
-                            >
-                                ×
-                            </button>
-                        )}
-                    </div>
-                    {/* Date Range Popover */}
-                    {openPickerIdx === idx && (
-                        <div className="absolute left-0 md:left-auto md:right-0 bg-white border rounded-xl shadow-lg p-2 z-20" style={{ top: '60px' }}>
-                            <DateRange
-                                ranges={[{
-                                    startDate: room.startDate ? new Date(room.startDate) : today,
-                                    endDate: room.endDate ? new Date(room.endDate) : tomorrow,
-                                    key: 'selection'
-                                }]}
-                                minDate={today}
-                                onChange={ranges => {
-                                    handleDateRangeChange(idx, ranges);
-                                }}
-                                rangeColors={["#4f46e5"]}
-                                showDateDisplay={false}
-                                moveRangeOnFirstSelection={false}
-                            />
-                            <button
-                                className="block mx-auto mt-2 px-4 py-1 bg-indigo-600 text-white rounded hover:bg-indigo-700"
-                                onClick={() => setOpenPickerIdx(null)}
-                                type="button"
-                            >
-                                Done
-                            </button>
-                        </div>
-                    )}
-                </div>
-            ))}
-
-            {/* Tag Filters */}
-            {tags.length > 0 && (
-                <div className="border-t pt-4">
-                    <TagFilter
-                        availableTags={tags}
-                        selectedTags={selectedTags}
-                        onTagsChange={setSelectedTags}
-                    />
-                </div>
-            )}
-
-            {/* Search Button */}
-            <div className="flex justify-between items-center pt-4 border-t">
-                <div className="flex gap-4">
-                    <button
-                        className="text-indigo-600 hover:underline text-sm"
-                        type="button"
-                        onClick={() =>
-                            setRooms(rooms => [
-                                ...rooms,
-                                { adults: 1, children: 0, startDate: today, endDate: tomorrow }
-                            ])
-                        }
-                    >
-                        + Add Room
-                    </button>
-                    <button
-                        className="text-gray-600 hover:underline text-sm"
-                        type="button"
-                        onClick={() => {
-                            setSearchFilters({ location: '', propertyType: '', minPrice: '', maxPrice: '' });
-                            setSelectedTags([]);
-                            setRooms([{ adults: 1, children: 0, startDate: today, endDate: tomorrow }]);
-                        }}
-                    >
-                        Clear All Filters
-                    </button>
-                </div>
-                <button
-                    onClick={onSearch}
-                    className="bg-green-600 hover:bg-green-700 text-white px-6 py-2 rounded transition"
-                >
-                    Search Properties
-                </button>
-            </div>
-        </div>
-    );
-};
-const BookingPage = () => {
-    const [properties, setProperties] = useState([]);
-    const [propertyReviews, setPropertyReviews] = useState({});
-    const [selectedProperty, setSelectedProperty] = useState(null);
-    const [loading, setLoading] = useState(false);
-    const [allTags, setAllTags] = useState([]);
-    const [selectedTags, setSelectedTags] = useState([]);
-    const [popularTags, setPopularTags] = useState([]);
-    const [mapViewProperty, setMapViewProperty] = useState(null); // For map modal
-    const [searchFilters, setSearchFilters] = useState({
-        location: '',
-        propertyType: '',
-        minPrice: '',
-        maxPrice: ''
-    });
-    const navigate = useNavigate();
-    const location = useLocation();
-
-    // Date filter state (similar to PropertyDetails)
-    const today = new Date();
-    const tomorrow = new Date();
-    tomorrow.setDate(today.getDate() + 1);
-
-    const [rooms, setRooms] = useState([
-        { adults: 1, children: 0, startDate: today, endDate: tomorrow }
-    ]);
+function SearchConsole({ initial, onSearch }) {
+    const titleCase = (v) => (v ? v.replace(/\b\w/g, (m) => m.toUpperCase()) : v);
+    const [where, setWhere] = useState(titleCase(initial.where));
+    const [expanded, setExpanded] = useState(false); // phones: a one-line summary until tapped
+    const [range, setRange] = useState({ start: initial.checkIn, end: initial.checkOut });
+    const [guests, setGuests] = useState(initial.guests);
+    const [budget, setBudget] = useState({ min: initial.min, max: initial.max });
+    const { open, setOpen, ref } = usePopover();
 
     useEffect(() => {
-        // Check for URL search parameters from homepage or popular cities
-        const urlParams = new URLSearchParams(location.search);
-        const searchParams = {};
-        const newSearchFilters = { ...searchFilters };
+        setWhere(titleCase(initial.where));
+        setRange({ start: initial.checkIn, end: initial.checkOut });
+        setGuests(initial.guests);
+        setBudget({ min: initial.min, max: initial.max });
+    }, [initial.where, initial.checkIn, initial.checkOut, initial.guests, initial.min, initial.max]);
 
-        if (urlParams.get('location')) {
-            searchParams.location = urlParams.get('location');
-            newSearchFilters.location = urlParams.get('location');
-        }
-        if (urlParams.get('type')) {
-            searchParams.tags = [urlParams.get('type')];
-            newSearchFilters.propertyType = urlParams.get('type');
-        }
-        if (urlParams.get('maxPrice')) {
-            searchParams.maxPrice = urlParams.get('maxPrice');
-            newSearchFilters.maxPrice = urlParams.get('maxPrice');
-        }
-        if (urlParams.get('city')) {
-            searchParams.location = urlParams.get('city');
-            newSearchFilters.location = urlParams.get('city');
-        }
-
-        setSearchFilters(newSearchFilters);
-
-        // Fetch properties with search parameters or without
-        fetchProperties(searchParams);
-    }, [location.search]);
-
-    const fetchProperties = async (searchParams = {}) => {
-        setLoading(true);
-        try {
-            const token = localStorage.getItem('token');
-            const queryParams = new URLSearchParams();
-
-            // Add search parameters
-            if (searchParams.startDate) queryParams.append('startDate', searchParams.startDate);
-            if (searchParams.endDate) queryParams.append('endDate', searchParams.endDate);
-            if (searchParams.tags && searchParams.tags.length > 0) {
-                queryParams.append('tags', searchParams.tags.join(','));
-            }
-            if (searchParams.location) queryParams.append('location', searchParams.location);
-            if (searchParams.maxPrice) queryParams.append('maxPrice', searchParams.maxPrice);
-            if (searchParams.minPrice) queryParams.append('minPrice', searchParams.minPrice);
-            if (searchParams.propertyType) queryParams.append('tags', searchParams.propertyType);
-
-            const url = searchParams.startDate || searchParams.endDate || searchParams.tags?.length > 0 || searchParams.location || searchParams.maxPrice || searchParams.minPrice || searchParams.propertyType
-                ? `${API_URL}/listings/availability?${queryParams.toString()}`
-                : `${API_URL}/listings`;
-
-            const res = await fetch(url, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
-            const data = await res.json();
-            setProperties(data);
-
-            // Process and calculate tag information
-            // Validate all property tags
-            data.forEach(property => {
-                if (property.tags) {
-                    property.tags = validateTags(property.tags);
-                }
-            });
-
-            // Extract unique sorted tags
-            const allUniqueTags = [...new Set(
-                data.flatMap(property => property.tags || [])
-            )].sort();
-
-            setAllTags(allUniqueTags);
-
-            // Find most used tags for quick filters
-            const popularTagsData = calculatePopularTags(data, 8);
-            setPopularTags(popularTagsData);
-
-            // Fetch review stats for all properties
-            fetchPropertyReviews(data);
-        } catch (err) {
-            setProperties([]);
-            setAllTags([]);
-        }
-        setLoading(false);
+    const submit = (e) => {
+        e?.preventDefault();
+        setOpen(null);
+        setExpanded(false);
+        onSearch({ where: where.trim(), checkIn: range.start, checkOut: range.end, guests, min: budget.min, max: budget.max });
     };
 
-    const fetchPropertyReviews = async (propertiesData) => {
-        const reviewsData = {};
-
-        // Fetch review stats for each property
-        for (const property of propertiesData) {
-            try {
-                const res = await fetch(`${API_URL}/reviews/listing/${property._id}?limit=1`);
-                if (res.ok) {
-                    const data = await res.json();
-                    reviewsData[property._id] = data.stats;
-                }
-            } catch (error) {
-                console.error(`Error fetching reviews for property ${property._id}:`, error);
-                // Fallback to dynamic rating based on property ID
-                reviewsData[property._id] = {
-                    averageRating: 3.5 + (parseInt(property._id?.slice(-1), 16) % 3) * 0.3,
-                    totalReviews: 8 + (parseInt(property._id?.slice(-2), 16) % 25)
-                };
-            }
-        }
-
-        setPropertyReviews(reviewsData);
-    };
-
-    const handleSearch = () => {
-        const searchParams = {};
-
-        // Add filter parameters
-        if (searchFilters.location) searchParams.location = searchFilters.location;
-        if (searchFilters.propertyType) searchParams.propertyType = searchFilters.propertyType;
-        if (searchFilters.minPrice) searchParams.minPrice = searchFilters.minPrice;
-        if (searchFilters.maxPrice) searchParams.maxPrice = searchFilters.maxPrice;
-
-        // Get date range from first room (for simplicity)
-        if (rooms.length > 0) {
-            const room = rooms[0];
-            if (room.startDate) searchParams.startDate = new Date(room.startDate).toISOString();
-            if (room.endDate) searchParams.endDate = new Date(room.endDate).toISOString();
-        }
-
-        if (selectedTags.length > 0) {
-            searchParams.tags = selectedTags;
-        }
-
-        fetchProperties(searchParams);
-    };
-
-    if (selectedProperty) {
-        return (
-            <PropertyDetails
-                property={selectedProperty}
-                onBack={() => setSelectedProperty(null)}
-            />
-        );
-    }
+    const seg = 'relative flex min-w-0 flex-1 flex-col justify-center rounded-md px-5 py-2.5 text-left transition hover:bg-sand-100';
+    const lab = 'text-[10px] font-semibold uppercase tracking-[0.14em] text-ink';
+    const val = (on) => `truncate text-[15px] ${on ? 'text-ink' : 'text-ink-muted'}`;
+    const budgetText = budget.min || budget.max ? `${budget.min ? formatINR(budget.min) : '₹0'} – ${budget.max ? formatINR(budget.max) : 'any'}` : 'Any price';
 
     return (
-        <div className="max-w-7xl mx-auto px-4 py-10 mt-24">
-            <h1 className="text-3xl font-bold mb-8 text-green-700 text-center">Find Your Perfect Stay</h1>
-
-            {/* Filter Bar */}
-            <FilterBar
-                rooms={rooms}
-                setRooms={setRooms}
-                onSearch={handleSearch}
-                tags={allTags}
-                selectedTags={selectedTags}
-                setSelectedTags={setSelectedTags}
-                searchFilters={searchFilters}
-                setSearchFilters={setSearchFilters}
-            />
-
-            {/* Results Count and Filters Applied */}
-            <div className="mb-6">
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                    <div>
-                        <h2 className="text-xl font-semibold text-gray-800">
-                            {loading ? "Searching..." : `${properties.length} Properties Found`}
-                        </h2>
-                        {(searchFilters.location || searchFilters.propertyType || searchFilters.minPrice || searchFilters.maxPrice || selectedTags.length > 0) && (
-                            <div className="flex flex-wrap gap-2 mt-2">
-                                {searchFilters.location && (
-                                    <span className="bg-blue-100 text-blue-800 px-3 py-1 rounded-full text-sm">
-                                        📍 {searchFilters.location}
-                                    </span>
-                                )}
-                                {searchFilters.propertyType && (
-                                    <span className="bg-green-100 text-green-800 px-3 py-1 rounded-full text-sm">
-                                        🏠 {searchFilters.propertyType}
-                                    </span>
-                                )}
-                                {(searchFilters.minPrice || searchFilters.maxPrice) && (
-                                    <span className="bg-purple-100 text-purple-800 px-3 py-1 rounded-full text-sm">
-                                        💰 {searchFilters.minPrice && `₹${searchFilters.minPrice}`}{searchFilters.minPrice && searchFilters.maxPrice && ' - '}{searchFilters.maxPrice && `₹${searchFilters.maxPrice}`}
-                                    </span>
-                                )}
-                                {selectedTags.length > 0 && (
-                                    <TagDisplay
-                                        tags={selectedTags}
-                                        type="feature"
-                                        size="sm"
-                                    />
-                                )}
-                            </div>
-                        )}
-                    </div>
-                    {properties.length > 1 && (
-                        <div className="flex gap-2">
-                            <select className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
-                                <option value="">Sort by</option>
-                                <option value="price-low">Price: Low to High</option>
-                                <option value="price-high">Price: High to Low</option>
-                                <option value="newest">Newest First</option>
-                                <option value="popular">Most Popular</option>
-                            </select>
-                        </div>
-                    )}
-                </div>
+        <form ref={ref} onSubmit={submit} className="relative" role="search">
+            {!expanded && (
+                <button type="button" onClick={() => setExpanded(true)} className="flex w-full items-center gap-3 rounded-xl border border-ink/10 bg-white px-4 py-3 text-left shadow-lift md:hidden" aria-label="Edit search">
+                    <FiSearch className="shrink-0 text-ink" size={18} />
+                    <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[15px] font-medium text-ink">{where || 'Anywhere in India'}</span>
+                        <span className="block truncate text-[13px] text-ink-muted">
+                            {range.start && range.end ? `${shortDate(range.start)} – ${shortDate(range.end)}` : 'Any dates'} · {guests} guest{guests > 1 ? 's' : ''}{budget.min || budget.max ? ` · ${budgetText}` : ''}
+                        </span>
+                    </span>
+                    <span className="shrink-0 rounded-md border border-ink/15 px-2.5 py-1 text-[13px] text-ink-soft">Edit</span>
+                </button>
+            )}
+            <div className={`${expanded ? 'flex' : 'hidden'} flex-col gap-1 rounded-xl border border-ink/10 bg-white p-1.5 shadow-lift md:flex md:flex-row md:items-stretch md:gap-0`}>
+                <label className={`${seg} md:basis-[32%]`}>
+                    <span className={lab}>Where</span>
+                    <input value={where} onChange={(e) => setWhere(e.target.value)} onFocus={() => setOpen(null)} placeholder="City or neighbourhood" className="w-full bg-transparent text-[15px] text-ink outline-none placeholder:text-ink-muted" />
+                </label>
+                <span className="hidden w-px self-stretch bg-ink/10 md:block" />
+                <button type="button" className={seg} onClick={() => setOpen(open === 'dates' ? null : 'dates')} aria-expanded={open === 'dates'}>
+                    <span className={lab}>When</span>
+                    <span className={val(range.start)}>{range.start && range.end ? `${shortDate(range.start)} – ${shortDate(range.end)}` : 'Add dates'}</span>
+                </button>
+                <span className="hidden w-px self-stretch bg-ink/10 md:block" />
+                <button type="button" className={seg} onClick={() => setOpen(open === 'guests' ? null : 'guests')} aria-expanded={open === 'guests'}>
+                    <span className={lab}>Guests</span>
+                    <span className={val(true)}>{guests} guest{guests > 1 ? 's' : ''}</span>
+                </button>
+                <span className="hidden w-px self-stretch bg-ink/10 md:block" />
+                <button type="button" className={seg} onClick={() => setOpen(open === 'budget' ? null : 'budget')} aria-expanded={open === 'budget'}>
+                    <span className={lab}>Budget a night</span>
+                    <span className={val(budget.min || budget.max)}>{budgetText}</span>
+                </button>
+                <button type="submit" className="m-0.5 inline-flex items-center justify-center gap-2 rounded-lg bg-forest-900 px-6 py-3 text-[15px] font-medium text-white transition hover:bg-forest-800">
+                    <FiSearch size={17} /> Search
+                </button>
             </div>
 
-            {/* Quick Filter Buttons */}
-            {!loading && properties.length > 0 && (
-                <div className="mb-6">
-                    <div className="flex flex-wrap gap-3">
-                        <span className="text-sm font-medium text-gray-600">Quick Filters:</span>
-                        <button
-                            onClick={() => {
-                                setSearchFilters(prev => ({ ...prev, maxPrice: '5000' }));
-                                handleSearch();
-                            }}
-                            className="px-3 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-full text-sm transition"
-                        >
-                            Under ₹5,000
-                        </button>
-                        <button
-                            onClick={() => {
-                                setSearchFilters(prev => ({ ...prev, propertyType: 'apartment' }));
-                                handleSearch();
-                            }}
-                            className="px-3 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-full text-sm transition"
-                        >
-                            Apartments Only
-                        </button>
+            {open === 'dates' && (
+                <div className="absolute left-1/2 top-full z-40 mt-2 max-w-[calc(100vw-2rem)] -translate-x-1/2 overflow-x-auto rounded-xl border border-ink/10 bg-white p-3 shadow-lift">
+                    <DateRange
+                        ranges={[{ startDate: range.start ? new Date(range.start) : new Date(), endDate: range.end ? new Date(range.end) : new Date(Date.now() + 86_400_000), key: 'selection' }]}
+                        onChange={({ selection }) => setRange({ start: iso(selection.startDate), end: iso(selection.endDate) })}
+                        minDate={new Date()}
+                        months={window.innerWidth >= 768 ? 2 : 1}
+                        direction="horizontal"
+                        rangeColors={['#1B3B2D']}
+                        showDateDisplay={false}
+                        moveRangeOnFirstSelection={false}
+                    />
+                    <div className="flex items-center justify-between border-t border-ink/10 px-2 pt-3">
+                        <button type="button" className="text-sm text-ink-soft underline underline-offset-4" onClick={() => setRange({ start: '', end: '' })}>Clear dates</button>
+                        <button type="button" className="btn-primary py-2" onClick={() => setOpen(null)}>Done</button>
                     </div>
                 </div>
             )}
-
-            {/* Popular Tags Section */}
-            {popularTags.length > 0 && (
-                <PopularTags
-                    tags={popularTags}
-                    onTagClick={(tag) => {
-                        setSelectedTags(prev =>
-                            prev.includes(tag)
-                                ? prev.filter(t => t !== tag)
-                                : [...prev, tag]
-                        );
-                        handleSearch();
-                    }}
-                    selectedTags={selectedTags}
-                />
-            )}
-
-            {loading && (
-                <div className="text-center py-8">
-                    <div className="text-gray-500">Searching properties...</div>
-                </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                {properties.map(property => (
-                    <div
-                        key={property._id}
-                        className={`bg-white rounded-xl shadow overflow-hidden transition relative group ${property.isBooked
-                            ? 'opacity-60 hover:opacity-75'
-                            : 'hover:shadow-lg'
-                            }`}
-                    >
-                        {/* Booked Tag */}
-                        {property.isBooked && (
-                            <div className="absolute top-3 left-3 z-10 bg-red-500 text-white px-3 py-1 rounded-full text-sm font-semibold">
-                                Booked
-                            </div>
-                        )}
-
-                        {/* Map View Button */}
-                        <button
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                setMapViewProperty(property);
-                            }}
-                            className="absolute top-3 right-3 z-10 bg-blue-600 text-white p-2 rounded-full hover:bg-blue-700 transition opacity-0 group-hover:opacity-100"
-                            title="View on Map"
-                        >
-                            <FaMap className="text-sm" />
-                        </button>
-
-                        <div
-                            className="cursor-pointer"
-                            onClick={() => navigate(`/listing/${property._id}`)}
-                        >
-                            <div className="relative h-56 w-full">
-                                {property.images?.length > 0 ? (
-                                    <div className="flex h-56 overflow-x-auto space-x-2 scroll-smooth scrollbar-hide">
-                                        {property.images.map((img, idx) => (
-                                            <img
-                                                key={idx}
-                                                src={img}
-                                                alt={`${property.title}-${idx}`}
-                                                className="h-56 w-full object-cover rounded-xl"
-                                            />
-                                        ))}
-                                    </div>
-                                ) : (
-                                    <div className="h-full w-full bg-gray-200 flex items-center justify-center text-gray-500">
-                                        No Image Available
-                                    </div>
-                                )}
-                            </div>
-                            <div className="p-5">
-                                <div className="text-xl font-bold text-gray-800">
-                                    ₹{property.price?.toLocaleString()}<span className="text-sm font-normal text-gray-500">/night</span>
-                                </div>
-                                <div className="text-lg font-semibold text-gray-700 mt-1">{property.title}</div>
-                                <div className="flex items-center text-gray-500 text-sm mt-1">
-                                    <FaMapMarkerAlt className="text-red-500 mr-1" />
-                                    {property.location}
-                                </div>
-
-                                {/* Property Tags */}
-                                {property.tags && property.tags.length > 0 && (
-                                    <div className="mt-2">
-                                        <div className="flex items-center gap-2 mb-1.5">
-                                            <TagCount count={property.tags.length} size="sm" />
-                                        </div>
-                                        <TagDisplay
-                                            tags={property.tags}
-                                            limit={3}
-                                            size="sm"
-                                            type="outline"
-                                        />
-                                    </div>
-                                )}
-
-                                {/* Reviews Section */}
-                                <div className="flex items-center gap-2 mt-2">
-                                    <div className="flex items-center gap-1">
-                                        {[1, 2, 3, 4, 5].map((star) => {
-                                            const reviewStats = propertyReviews[property._id];
-                                            const rating = reviewStats?.averageRating ||
-                                                (3.5 + (parseInt(property._id?.slice(-1), 16) % 3) * 0.3);
-
-                                            return (
-                                                <FaStar
-                                                    key={star}
-                                                    className={`text-xs ${star <= Math.round(rating)
-                                                        ? 'text-yellow-400'
-                                                        : 'text-gray-300'
-                                                        }`}
-                                                />
-                                            );
-                                        })}
-                                    </div>
-                                    <span className="text-sm font-medium text-gray-700">
-                                        {(() => {
-                                            const reviewStats = propertyReviews[property._id];
-                                            const rating = reviewStats?.averageRating ||
-                                                (3.5 + (parseInt(property._id?.slice(-1), 16) % 3) * 0.3);
-                                            return rating.toFixed(1);
-                                        })()}
-                                    </span>
-                                    <span className="text-sm text-gray-500">
-                                        ({(() => {
-                                            const reviewStats = propertyReviews[property._id];
-                                            return reviewStats?.totalReviews ||
-                                                (8 + (parseInt(property._id?.slice(-2), 16) % 25));
-                                        })()} reviews)
-                                    </span>
-                                </div>
-
-
-                                {property.isBooked && (
-                                    <div className="mt-3 text-red-600 text-sm font-medium">
-                                        Not available for selected dates
-                                    </div>
-                                )}
-                            </div>
+            {open === 'guests' && (
+                <div className="absolute inset-x-0 top-full z-40 mt-2 rounded-xl border border-ink/10 bg-white p-5 shadow-lift md:inset-x-auto md:right-40 md:w-72">
+                    <div className="flex items-center justify-between">
+                        <div><p className="font-medium">Guests</p><p className="text-sm text-ink-muted">Everyone staying</p></div>
+                        <div className="flex items-center gap-3">
+                            <button type="button" aria-label="Fewer guests" disabled={guests <= 1} onClick={() => setGuests((g) => g - 1)} className="grid h-9 w-9 place-items-center rounded-full border border-ink/20 disabled:opacity-30"><FiMinus /></button>
+                            <span className="w-5 text-center num">{guests}</span>
+                            <button type="button" aria-label="More guests" disabled={guests >= 16} onClick={() => setGuests((g) => g + 1)} className="grid h-9 w-9 place-items-center rounded-full border border-ink/20 disabled:opacity-30"><FiPlus /></button>
                         </div>
                     </div>
+                </div>
+            )}
+            {open === 'budget' && (
+                <div className="absolute inset-x-0 top-full z-40 mt-2 rounded-xl border border-ink/10 bg-white p-5 shadow-lift md:inset-x-auto md:right-24 md:w-80">
+                    <p className="font-medium">Price a night</p>
+                    <div className="mt-3 grid grid-cols-2 gap-3">
+                        <label className="text-[12px] text-ink-muted">Minimum<input type="number" min="0" inputMode="numeric" value={budget.min} onChange={(e) => setBudget((b) => ({ ...b, min: e.target.value }))} placeholder="₹0" className="input mt-1" /></label>
+                        <label className="text-[12px] text-ink-muted">Maximum<input type="number" min="0" inputMode="numeric" value={budget.max} onChange={(e) => setBudget((b) => ({ ...b, max: e.target.value }))} placeholder="Any" className="input mt-1" /></label>
+                    </div>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                        {[3000, 5000, 8000].map((m) => (
+                            <button key={m} type="button" onClick={() => setBudget({ min: '', max: String(m) })} className={`rounded-md border px-2.5 py-1 text-sm ${String(budget.max) === String(m) && !budget.min ? 'border-ink bg-ink text-white' : 'border-ink/15 text-ink-soft hover:border-ink/40'}`}>Under {formatINR(m)}</button>
+                        ))}
+                    </div>
+                </div>
+            )}
+        </form>
+    );
+}
+
+/* ------------------------------------------------------------------ map */
+
+function priceIcon(price, active) {
+    return L.divIcon({
+        className: '',
+        html: `<span class="price-pin${active ? ' is-active' : ''}">${formatINR(price)}</span>`,
+        iconSize: [0, 0],
+    });
+}
+
+function FitBounds({ points }) {
+    const map = useMap();
+    const key = points.map((p) => p.join(',')).join('|');
+    useEffect(() => {
+        if (!points.length) return;
+        if (points.length === 1) map.setView(points[0], 12);
+        else map.fitBounds(points, { padding: [40, 40], maxZoom: 12 });
+    }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+    return null;
+}
+
+function ResultsMap({ items, hovered, onSelect }) {
+    const placed = items.map((l) => ({ l, at: coordsOf(l) })).filter((x) => x.at);
+    return (
+        <div className="map-quiet relative z-0 h-full overflow-hidden rounded-xl border border-ink/10">
+            <MapContainer center={[20.6, 78.9]} zoom={5} scrollWheelZoom style={{ height: '100%', width: '100%' }}>
+                <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' />
+                <FitBounds points={placed.map((p) => p.at)} />
+                {placed.map(({ l, at }) => (
+                    <Marker key={l._id} position={at} icon={priceIcon(l.price, hovered === l._id)} zIndexOffset={hovered === l._id ? 1000 : 0} eventHandlers={{ click: () => onSelect(l._id) }} />
                 ))}
-            </div>
-
-            {properties.length === 0 && !loading && (
-                <div className="text-center py-12">
-                    <div className="text-6xl text-gray-300 mb-4">🔍</div>
-                    <h3 className="text-xl font-semibold text-gray-700 mb-2">No properties found</h3>
-                    <p className="text-gray-500 mb-6">
-                        Try adjusting your search filters or explore different locations
-                    </p>
-                    <div className="flex justify-center gap-4">
-                        <button
-                            onClick={() => {
-                                setSearchFilters({ location: '', propertyType: '', minPrice: '', maxPrice: '' });
-                                setSelectedTags([]);
-                                fetchProperties();
-                            }}
-                            className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition"
-                        >
-                            Clear All Filters
-                        </button>
-                        <button
-                            onClick={() => {
-                                setSearchFilters({ location: '', propertyType: '', minPrice: '', maxPrice: '' });
-                                setSelectedTags([]);
-                                navigate('/');
-                            }}
-                            className="px-6 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition"
-                        >
-                            Back to Home
-                        </button>
-                    </div>
-                </div>
-            )}
-
-            {/* Map View Modal */}
-            {mapViewProperty && (
-                <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-hidden">
-                        {/* Modal Header */}
-                        <div className="bg-gradient-to-r from-blue-600 to-blue-700 text-white p-6">
-                            <div className="flex items-center justify-between">
-                                <div className="flex items-center gap-3">
-                                    <FaMapMarkerAlt className="text-xl" />
-                                    <div>
-                                        <h2 className="text-2xl font-bold">{mapViewProperty.title}</h2>
-                                        <p className="text-blue-100">{mapViewProperty.location}</p>
-                                    </div>
-                                </div>
-                                <button
-                                    className="text-white hover:text-red-300 text-2xl transition-colors"
-                                    onClick={() => setMapViewProperty(null)}
-                                >
-                                    <FaTimes />
-                                </button>
-                            </div>
-                        </div>
-
-                        {/* Modal Body */}
-                        <div className="p-6">
-                            {/* Property Info */}
-                            <div className="mb-4 flex justify-between items-start">
-                                <div>
-                                    <div className="text-2xl font-bold text-green-600 mb-2">
-                                        ₹{mapViewProperty.price?.toLocaleString()}/night
-                                    </div>
-                                    {mapViewProperty.tags?.length > 0 && (
-                                        <TagDisplay
-                                            tags={mapViewProperty.tags}
-                                            limit={5}
-                                            size="sm"
-                                            type="outline"
-                                        />
-                                    )}
-                                </div>
-                                <button
-                                    onClick={() => {
-                                        setMapViewProperty(null);
-                                        navigate(`/listing/${mapViewProperty._id}`);
-                                    }}
-                                    className="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition"
-                                >
-                                    View Details
-                                </button>
-                            </div>
-
-                            {/* Map */}
-                            <div className="h-96 rounded-xl overflow-hidden border border-gray-200 shadow-sm">
-                                <MapContainer
-                                    center={getCoordinatesFromLocation(mapViewProperty.location)}
-                                    zoom={14}
-                                    style={{ height: '100%', width: '100%' }}
-                                >
-                                    <TileLayer
-                                        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                                        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-                                    />
-                                    <Marker position={getCoordinatesFromLocation(mapViewProperty.location)}>
-                                        <Popup>
-                                            <div className="text-center p-2">
-                                                <strong className="text-lg">{mapViewProperty.title}</strong>
-                                                <br />
-                                                <span className="text-gray-600">{mapViewProperty.location}</span>
-                                                <br />
-                                                <span className="text-green-600 font-bold text-lg">₹{mapViewProperty.price?.toLocaleString()}/night</span>
-                                                <br />
-                                                <div className="flex gap-1 flex-wrap justify-center mt-2">
-                                                    {mapViewProperty.tags?.slice(0, 3).map((tag, idx) => (
-                                                        <span key={idx} className="bg-blue-100 text-blue-800 px-2 py-1 text-xs rounded-full">
-                                                            {tag}
-                                                        </span>
-                                                    ))}
-                                                </div>
-                                            </div>
-                                        </Popup>
-                                    </Marker>
-                                </MapContainer>
-                            </div>
-
-                            <div className="mt-4 flex items-center justify-between">
-                                <p className="text-xs text-gray-500">
-                                    * Location is approximate and may not represent the exact address
-                                </p>
-                                <button
-                                    onClick={() => {
-                                        const coords = getCoordinatesFromLocation(mapViewProperty.location);
-                                        window.open(`https://www.google.com/maps/@${coords[0]},${coords[1]},15z`, '_blank');
-                                    }}
-                                    className="text-blue-600 hover:text-blue-800 text-sm font-medium"
-                                >
-                                    View on Google Maps →
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            )}
+            </MapContainer>
+            <p className="pointer-events-none absolute bottom-2 left-2 z-[400] rounded bg-white/90 px-2 py-0.5 text-[11px] text-ink-muted">Locations are approximate</p>
         </div>
     );
-};
+}
 
-export default BookingPage;
+/* ------------------------------------------------------------------ page */
+
+export default function BookingPage() {
+    const [params, setParams] = useSearchParams();
+    const navigate = useNavigate();
+    const [listings, setListings] = useState(null);
+    const [error, setError] = useState('');
+    const [hovered, setHovered] = useState(null);
+    const [showMap, setShowMap] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 1280);
+    const [drawer, setDrawer] = useState(false);
+    const [tagQuery, setTagQuery] = useState('');
+
+    const q = {
+        where: params.get('city') || params.get('location') || '',
+        checkIn: params.get('checkIn') || '',
+        checkOut: params.get('checkOut') || '',
+        guests: Number(params.get('guests')) || 1,
+        min: params.get('minPrice') || '',
+        max: params.get('maxPrice') || '',
+    };
+    const sort = params.get('sort') || 'recommended';
+    const tags = useMemo(() => (params.get('tags') ? params.get('tags').split(',') : []), [params]);
+    const coLivingOnly = params.get('coliving') === '1';
+    const nights = nightsBetween(q.checkIn, q.checkOut);
+
+    const setParam = (patch) => {
+        const next = new URLSearchParams(params);
+        Object.entries(patch).forEach(([k, v]) => (v === '' || v === null || v === undefined || v === false ? next.delete(k) : next.set(k, v)));
+        setParams(next, { replace: false });
+    };
+
+    useEffect(() => {
+        let live = true;
+        setListings(null);
+        setError('');
+        const sp = new URLSearchParams();
+        if (q.where) sp.set('location', q.where);
+        if (q.min) sp.set('minPrice', q.min);
+        if (q.max) sp.set('maxPrice', q.max);
+        if (q.checkIn && q.checkOut) { sp.set('startDate', q.checkIn); sp.set('endDate', q.checkOut); }
+        sp.set('sort', 'recommended');
+        fetch(`${API_URL}/listings/availability?${sp}`)
+            .then((r) => (r.ok ? r.json() : Promise.reject(new Error('Could not load stays'))))
+            .then((d) => live && setListings(Array.isArray(d) ? d : []))
+            .catch((e) => live && setError(e.message));
+        return () => { live = false; };
+    }, [q.where, q.min, q.max, q.checkIn, q.checkOut]);
+
+    const popularTags = useMemo(() => {
+        const counts = {};
+        (listings || []).forEach((l) => (l.tags || []).forEach((t) => { counts[t] = (counts[t] || 0) + 1; }));
+        return Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([t]) => t);
+    }, [listings]);
+
+    const shown = useMemo(() => {
+        let rows = [...(listings || [])];
+        if (tags.length) rows = rows.filter((l) => tags.every((t) => (l.tags || []).includes(t)));
+        if (coLivingOnly) rows = rows.filter((l) => l.coLiving?.enabled && l.beds > 1);
+        if (q.guests > 1) rows = rows.filter((l) => (l.beds || 1) * 2 >= q.guests);
+        if (sort === 'price_asc') rows.sort((a, b) => a.price - b.price);
+        if (sort === 'price_desc') rows.sort((a, b) => b.price - a.price);
+        if (sort === 'rating') rows.sort((a, b) => (b.rating || 0) - (a.rating || 0) || b.reviewCount - a.reviewCount);
+        rows.sort((a, b) => Number(Boolean(a.isBooked)) - Number(Boolean(b.isBooked))); // free on your dates first, order kept otherwise
+        return rows;
+    }, [listings, tags, coLivingOnly, q.guests, sort]);
+
+    const onSearch = (s) => setParam({ city: s.where, location: '', checkIn: s.checkIn && s.checkOut ? s.checkIn : '', checkOut: s.checkIn && s.checkOut ? s.checkOut : '', guests: s.guests > 1 ? s.guests : '', minPrice: s.min, maxPrice: s.max });
+    const toggleTag = (t) => setParam({ tags: (tags.includes(t) ? tags.filter((x) => x !== t) : [...tags, t]).join(',') });
+    const selectFromMap = (id) => {
+        setHovered(id);
+        document.getElementById(`stay-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
+
+    const place = q.where ? q.where.replace(/\b\w/g, (m) => m.toUpperCase()) : null; // display only
+    const activeFilters = tags.length + (coLivingOnly ? 1 : 0) + (q.min || q.max ? 1 : 0);
+    const free = shown.filter((l) => !l.isBooked).length;
+
+    return (
+        <>
+            <Seo title={place ? `Stays in ${place}` : 'Stays across India'} description={`Homes${place ? ` in ${place}` : ''} ranked by how reliably they deliver what they promise.`} />
+            <main className="pb-24 pt-16">
+                <div className="border-b border-ink/10 bg-sand-50">
+                    <div className="container-page py-6">
+                        <SearchConsole initial={q} onSearch={onSearch} />
+                    </div>
+                    <div className="container-page flex items-center gap-2 overflow-x-auto pb-4 [scrollbar-width:none]">
+                        <button type="button" onClick={() => setDrawer(true)} className="inline-flex shrink-0 items-center gap-2 rounded-md border border-ink/15 bg-white px-3 py-1.5 text-sm text-ink hover:border-ink/40">
+                            <FiSliders size={14} /> Filters{activeFilters ? <span className="grid h-5 min-w-5 place-items-center rounded-full bg-ink px-1 text-[11px] text-white">{activeFilters}</span> : null}
+                        </button>
+                        <span className="mx-1 h-5 w-px shrink-0 bg-ink/15" />
+                        <button type="button" onClick={() => setParam({ coliving: coLivingOnly ? '' : '1' })} aria-pressed={coLivingOnly} className={`shrink-0 rounded-md border px-3 py-1.5 text-sm transition ${coLivingOnly ? 'border-ink bg-ink text-white' : 'border-ink/15 bg-white text-ink-soft hover:border-ink/40'}`}>Book a room</button>
+                        {popularTags.slice(0, 7).map((t) => (
+                            <button key={t} type="button" onClick={() => toggleTag(t)} aria-pressed={tags.includes(t)} className={`shrink-0 rounded-md border px-3 py-1.5 text-sm capitalize transition ${tags.includes(t) ? 'border-ink bg-ink text-white' : 'border-ink/15 bg-white text-ink-soft hover:border-ink/40'}`}>{t}</button>
+                        ))}
+                    </div>
+                </div>
+
+                <div className="container-page">
+                    <div className="flex flex-wrap items-end justify-between gap-4 pb-5 pt-8">
+                        <div>
+                            <h1 className="font-display text-[2rem] font-medium leading-tight sm:text-[2.4rem]">{place ? `Stays in ${place}` : 'Stays across India'}</h1>
+                            <p className="mt-1 text-[15px] text-ink-soft">
+                                {listings === null ? 'Looking…' : (
+                                    <>
+                                        <span className="num">{shown.length}</span> home{shown.length === 1 ? '' : 's'}
+                                        {nights > 0 && <> · <span className="num">{free}</span> free {shortDate(q.checkIn)} – {shortDate(q.checkOut)}</>}
+                                        {sort === 'recommended' && <> · ranked by <a href="#fidelity-note" className="underline decoration-ink/25 underline-offset-4 hover:decoration-ink">Fidelity</a></>}
+                                    </>
+                                )}
+                            </p>
+                        </div>
+                        <div className="flex items-center gap-3">
+                            <label className="flex items-center gap-2 text-sm text-ink-soft">
+                                Sort
+                                <select value={sort} onChange={(e) => setParam({ sort: e.target.value === 'recommended' ? '' : e.target.value })} className="rounded-md border border-ink/15 bg-white px-2.5 py-1.5 text-sm text-ink outline-none focus:border-ink/40">
+                                    {Object.entries(SORTS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+                                </select>
+                            </label>
+                            <button type="button" onClick={() => setShowMap((m) => !m)} className="hidden items-center gap-2 rounded-md border border-ink/15 bg-white px-3 py-1.5 text-sm text-ink hover:border-ink/40 lg:inline-flex">
+                                {showMap ? <><FiList size={14} /> Hide map</> : <><FiMap size={14} /> Show map</>}
+                            </button>
+                        </div>
+                    </div>
+
+                    <div className={`grid gap-8 ${showMap ? 'lg:grid-cols-[minmax(0,1fr)_minmax(360px,42%)]' : ''}`}>
+                        <div>
+                            {error && <p className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{error}</p>}
+                            {listings === null ? (
+                                <div className={`grid gap-x-6 gap-y-10 sm:grid-cols-2 ${showMap ? '' : 'lg:grid-cols-3'}`}>{Array.from({ length: 6 }, (_, i) => <ListingCardSkeleton key={i} />)}</div>
+                            ) : shown.length === 0 ? (
+                                <div className="border-t border-ink/10 py-16">
+                                    <p className="font-display text-2xl">Nothing matches that yet.</p>
+                                    <p className="mt-2 max-w-md text-ink-soft">Try fewer filters, a wider budget, or describe what you want and let the trip planner look for you.</p>
+                                    <div className="mt-6 flex gap-3">
+                                        <button type="button" className="btn-secondary" onClick={() => setParams(new URLSearchParams())}>Clear everything</button>
+                                        <button type="button" className="btn-ghost" onClick={() => navigate('/concierge')}>Plan a trip</button>
+                                    </div>
+                                </div>
+                            ) : (
+                                <ul className={`grid gap-x-6 gap-y-10 sm:grid-cols-2 ${showMap ? '' : 'lg:grid-cols-3'}`}>
+                                    {shown.map((l, i) => (
+                                        <li key={l._id} id={`stay-${l._id}`}>
+                                            <ListingCard listing={l} index={i} nights={nights} onHover={setHovered} active={hovered === l._id} />
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+
+                            <aside id="fidelity-note" className="mt-16 grid gap-6 border-t border-ink/10 pt-8 text-sm text-ink-soft sm:grid-cols-[180px_1fr]">
+                                <p className="kicker pt-1">About the ranking</p>
+                                <p className="max-w-2xl leading-relaxed">
+                                    The ring on each photo is the home’s <span className="font-medium text-ink">Fidelity</span>: how reliably it delivers what its listing and price promise.
+                                    A language model checks each claim against what guests wrote, private feedback counts more than public stars, and letdowns weigh more than pleasant surprises.
+                                    Homes rank on the cautious end of their likely range, and one place in six goes to a newer home so it can be discovered.
+                                </p>
+                            </aside>
+                        </div>
+
+                        {showMap && (
+                            <div className="hidden lg:block">
+                                <div className="sticky top-20 h-[calc(100vh-6.5rem)]">
+                                    <ResultsMap items={shown} hovered={hovered} onSelect={selectFromMap} />
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            </main>
+
+            {drawer && (
+                <div className="fixed inset-0 z-[1500] flex justify-end bg-ink/30" onMouseDown={(e) => e.target === e.currentTarget && setDrawer(false)}>
+                    <div className="flex h-full w-full max-w-md flex-col bg-white shadow-lift" role="dialog" aria-modal="true" aria-label="Filters">
+                        <div className="flex items-center justify-between border-b border-ink/10 px-6 py-4">
+                            <p className="font-display text-xl">Filters</p>
+                            <button type="button" onClick={() => setDrawer(false)} className="grid h-9 w-9 place-items-center rounded-full hover:bg-sand-100" aria-label="Close"><FiX size={18} /></button>
+                        </div>
+                        <div className="flex-1 overflow-y-auto px-6 py-6">
+                            <p className="kicker">Way to stay</p>
+                            <label className="mt-3 flex items-start gap-3">
+                                <input type="checkbox" checked={coLivingOnly} onChange={() => setParam({ coliving: coLivingOnly ? '' : '1' })} className="mt-1 h-4 w-4 accent-forest-800" />
+                                <span><span className="block text-[15px]">Book a single room</span><span className="block text-sm text-ink-muted">Homes that rent rooms separately. Other rooms go to other travellers.</span></span>
+                            </label>
+                            <p className="kicker mt-8">Features</p>
+                            <input value={tagQuery} onChange={(e) => setTagQuery(e.target.value)} placeholder="Search features" className="input mt-3" />
+                            <ul className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2">
+                                {popularTags.filter((t) => t.toLowerCase().includes(tagQuery.toLowerCase())).map((t) => (
+                                    <li key={t}>
+                                        <label className="flex items-center gap-2 text-[15px] capitalize">
+                                            <input type="checkbox" checked={tags.includes(t)} onChange={() => toggleTag(t)} className="h-4 w-4 accent-forest-800" /> {t}
+                                        </label>
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                        <div className="flex items-center justify-between border-t border-ink/10 px-6 py-4">
+                            <button type="button" className="text-sm underline underline-offset-4" onClick={() => setParam({ tags: '', coliving: '', minPrice: '', maxPrice: '' })}>Clear all</button>
+                            <button type="button" className="btn-primary" onClick={() => setDrawer(false)}>Show {shown.length} home{shown.length === 1 ? '' : 's'}</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </>
+    );
+}

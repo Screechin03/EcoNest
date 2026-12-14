@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FaLeaf, FaSolarPanel, FaWater, FaRecycle, FaCloud } from 'react-icons/fa';
+import { FaSolarPanel, FaWater, FaRecycle, FaCloud } from 'react-icons/fa';
 import { FiInfo, FiTrendingDown, FiTrendingUp, FiMinus } from 'react-icons/fi';
 import { aiService, formatINR } from '../services/aiService';
 
@@ -61,7 +61,7 @@ export default function StayInsights({ listingId }) {
     if (error) return null;
     if (!data) {
         return (
-            <section className="card mb-6 p-6">
+            <section className="card p-6">
                 <div className="skeleton h-6 w-48" />
                 <div className="mt-6 grid gap-4 md:grid-cols-3">
                     {[0, 1, 2].map((i) => <div key={i} className="skeleton h-36" />)}
@@ -74,13 +74,12 @@ export default function StayInsights({ listingId }) {
     const TrendIcon = fairPrice.deltaPct < -3 ? FiTrendingDown : fairPrice.deltaPct > 3 ? FiTrendingUp : FiMinus;
 
     return (
-        <section className="card mb-6 overflow-hidden" aria-labelledby="insights-title">
+        <section className="card overflow-hidden" aria-labelledby="insights-title">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink/5 px-6 py-5">
                 <div>
-                    <h2 id="insights-title" className="font-display text-2xl font-semibold">Stay Insights</h2>
+                    <h2 id="insights-title" className="h-section">Eco and price</h2>
                     <p className="text-sm text-ink-muted">Computed from guest reviews and comparable stays, not set by the host.</p>
                 </div>
-                <span className="badge bg-forest-50 text-forest-800 ring-1 ring-forest-200"><FaLeaf size={10} /> Boulevard exclusive</span>
             </div>
 
             <div className="grid gap-px bg-ink/5 lg:grid-cols-3">

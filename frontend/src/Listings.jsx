@@ -1,596 +1,367 @@
-import React, { useState, useEffect } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FaHome, FaMapMarkerAlt, FaDollarSign, FaImages, FaInfoCircle, FaCheckCircle, FaTags, FaUser, FaPhone, FaEnvelope } from 'react-icons/fa';
-import TagDisplay from './components/TagDisplay';
-import { validateTags, tagsArrayToString } from './utils/tagUtils';
+import { FiCheck, FiImage, FiMinus, FiPlus, FiX } from 'react-icons/fi';
+import Seo from './components/Seo';
+import ListingCard from './components/ListingCard';
 import { API_URL } from './config';
+import { formatINR } from './services/aiService';
+import { CLAIMS, listingClaims } from './utils/claims';
 
-const Listings = () => {
-    const [form, setForm] = useState({
-        title: '',
-        description: '',
-        price: '',
-        location: '',
-        city: '',
-        tags: '',
-        ownerEmail: '',
-        ownerPhone: '',
-        beds: '1',
-        baths: '1',
-        coLiving: false,
-        roomPrice: '',
-    });
-    const [images, setImages] = useState([]); // array of files
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState('');
-    const [success, setSuccess] = useState('');
-    const [formValidation, setFormValidation] = useState({});
-    const [currentStep, setCurrentStep] = useState(1);
-    const navigate = useNavigate();
+const SUGGESTED_TAGS = [
+    'WiFi', 'AC', '24/7 Power Backup', 'Hot water', 'Kitchen', 'Parking', 'Washing machine', 'Workspace',
+    'Balcony', 'Garden', 'Pet-friendly', 'Near Metro', 'Swimming Pool', 'Gym', 'Gated Community', 'Elevator', 'Family friendly', 'Self check-in',
+];
+const ASPECT_LABEL = { utilities: 'Amenities', location: 'Location', cleanliness: 'The home', comfort: 'The home', host: 'Hosting' };
+const MAX_PHOTOS = 12;
 
-    // Popular tags for suggestions
-    const popularTags = [
-        'Pet-friendly', 'Garden', 'Parking', 'Furnished', 'Near Metro',
-        'Balcony', 'AC', 'WiFi', 'Kitchen', 'Laundry', 'Swimming Pool',
-        'Gym', 'Security', '24/7 Power Backup', 'Water Filter',
-        'Gated Community', 'Children\'s Play Area', 'Near Market',
-        'Near Hospital', 'Elevator', 'CCTV', 'Fire Safety'
-    ];
+const percentileOf = (xs, v) => (xs.length ? xs.filter((x) => x < v).length / xs.length + xs.filter((x) => x === v).length / (2 * xs.length) : null);
 
-    // Price estimation based on common ranges
-    const estimatePrice = (location) => {
-        const locationLower = location.toLowerCase();
-        if (locationLower.includes('mumbai') || locationLower.includes('delhi') || locationLower.includes('bangalore')) {
-            return { min: 15000, max: 50000 };
-        } else if (locationLower.includes('pune') || locationLower.includes('hyderabad') || locationLower.includes('chennai')) {
-            return { min: 10000, max: 35000 };
-        }
-        return { min: 8000, max: 25000 };
-    };
-
-    // Fetch owner info from localStorage (assuming user info is stored as 'user')
-    useEffect(() => {
-        const user = JSON.parse(localStorage.getItem('user'));
-        if (user) {
-            setForm(f => ({
-                ...f,
-                ownerEmail: user.email || '',
-                ownerPhone: user.phone || '',
-            }));
-        }
-    }, []);
-
-    // Real-time validation
-    const validateForm = () => {
-        const errors = {};
-        if (!form.title.trim()) errors.title = 'Title is required';
-        if (!form.price || form.price <= 0) errors.price = 'Valid price is required';
-        if (!form.location.trim()) errors.location = 'Location is required';
-        if (!form.city.trim()) errors.city = 'City is required';
-        if (!form.description.trim()) errors.description = 'Description is required';
-        if (images.length === 0) errors.images = 'At least one image is required';
-
-        // Validate that at least one tag is provided
-        const tagArray = getTagsArray();
-        if (tagArray.length === 0) errors.tags = 'At least one property feature is required';
-
-        setFormValidation(errors);
-        return Object.keys(errors).length === 0;
-    };
-
-    const handleChange = (e) => {
-        const { name, value } = e.target;
-        setForm({ ...form, [name]: value });
-
-        // Clear validation error for this field
-        if (formValidation[name]) {
-            setFormValidation(prev => ({ ...prev, [name]: '' }));
-        }
-
-        // Show price estimation for location
-        if (name === 'location' && value.length > 2) {
-            const estimation = estimatePrice(value);
-            // You could show this estimation in the UI
-        }
-    };
-
-    // Convert tags string to array and back for easier manipulation
-    const getTagsArray = () => validateTags(form.tags);
-
-    const handleTagClick = (tag) => {
-        const currentTags = getTagsArray();
-        // If tag already exists, remove it (toggle behavior)
-        if (currentTags.includes(tag)) {
-            const newTags = tagsArrayToString(currentTags.filter(t => t !== tag));
-            setForm({ ...form, tags: newTags });
-        } else {
-            // Otherwise add it
-            const newTags = tagsArrayToString([...currentTags, tag]);
-            setForm({ ...form, tags: newTags });
-        }
-    };
-
-    const handleFileChange = (e) => {
-        setImages([...e.target.files]);
-        // Clear image validation error
-        if (formValidation.images) {
-            setFormValidation(prev => ({ ...prev, images: '' }));
-        }
-    };
-
-    const handleSubmit = async (e) => {
-        e.preventDefault();
-
-        if (!validateForm()) {
-            setError('Please fill in all required fields correctly.');
-            return;
-        }
-
-        setLoading(true);
-        setError('');
-
-        const formData = new FormData();
-        formData.append('title', form.title);
-        formData.append('description', form.description);
-        formData.append('price', parseInt(form.price, 10));
-        formData.append('location', form.location);
-        formData.append('city', form.city);
-        formData.append('ownerEmail', form.ownerEmail);
-        formData.append('ownerPhone', form.ownerPhone);
-        formData.append('beds', Math.max(1, parseInt(form.beds, 10) || 1));
-        formData.append('baths', Math.max(1, parseInt(form.baths, 10) || 1));
-        if (form.coLiving && Number(form.beds) >= 2) {
-            formData.append('coLiving[enabled]', 'true');
-            if (form.roomPrice) formData.append('coLiving[roomPrice]', parseInt(form.roomPrice, 10));
-            formData.append('coLiving[houseRules][]', 'Quiet hours after 10pm');
-            formData.append('coLiving[houseRules][]', 'Shared kitchen, clean as you go');
-        }
-
-        // Process tags - filter out empty tags and ensure proper format
-        const tagArray = validateTags(form.tags);
-
-        // Add each valid tag to the form data
-        tagArray.forEach(tag => formData.append('tags[]', tag));
-
-        images.forEach(file => formData.append('images', file));
-
-        try {
-            const token = localStorage.getItem('token');
-            const res = await fetch(`${API_URL}/listings`, {
-                method: 'POST',
-                headers: {
-                    Authorization: `Bearer ${token}`,
-                },
-                body: formData,
-            });
-
-            const data = await res.json();
-            if (!res.ok) {
-                setError(data.error || 'Failed to create listing');
-            } else {
-                setSuccess('Listing created successfully! Redirecting...');
-                setTimeout(() => navigate('/listing'), 2000);
-            }
-        } catch (err) {
-            setError('Something went wrong. Please try again.');
-        }
-
-        setLoading(false);
-    };
-
+function Section({ n, title, hint, done, children }) {
     return (
-        <div className="min-h-screen bg-gray-50 py-8">
-            <div className="max-w-4xl mx-auto px-4 mt-16">
-                {/* Header */}
-                <div className="text-center mb-8">
-                    <h1 className="text-4xl font-bold text-gray-800 mb-4">Create New Listing</h1>
-                    <p className="text-gray-600 text-lg">List your property and connect with potential tenants worldwide</p>
-                </div>
+        <section className="grid gap-6 border-t border-ink/10 py-10 md:grid-cols-[180px_1fr]">
+            <header>
+                <p className="flex items-center gap-2 font-display text-sm text-ink-muted num">
+                    {String(n).padStart(2, '0')}
+                    {done && <span className="grid h-4 w-4 place-items-center rounded-full bg-forest-700 text-white" aria-label="complete"><FiCheck size={10} /></span>}
+                </p>
+                <h2 className="mt-1 font-display text-2xl font-medium leading-tight">{title}</h2>
+                {hint && <p className="mt-2 text-sm leading-relaxed text-ink-muted">{hint}</p>}
+            </header>
+            <div className="min-w-0 space-y-5">{children}</div>
+        </section>
+    );
+}
 
-                {/* Progress Steps */}
-                <div className="flex justify-center mb-8">
-                    <div className="flex items-center space-x-4">
-                        {[1, 2, 3].map((step) => (
-                            <div key={step} className="flex items-center">
-                                <div className={`w-10 h-10 rounded-full flex items-center justify-center text-sm font-semibold ${currentStep >= step ? 'bg-green-600 text-white' : 'bg-gray-200 text-gray-600'
-                                    }`}>
-                                    {currentStep > step ? <FaCheckCircle /> : step}
-                                </div>
-                                {step < 3 && (
-                                    <div className={`w-16 h-1 ${currentStep > step ? 'bg-green-600' : 'bg-gray-200'}`} />
-                                )}
-                            </div>
-                        ))}
-                    </div>
-                </div>
+function Field({ label, error, children, aside }) {
+    return (
+        <label className="block">
+            <span className="flex items-baseline justify-between text-[13px] font-medium text-ink-soft">{label}{aside && <span className="font-normal text-ink-muted">{aside}</span>}</span>
+            <div className="mt-1.5">{children}</div>
+            {error && <span className="mt-1.5 block text-[13px] text-clay-700">{error}</span>}
+        </label>
+    );
+}
 
-                <div className="bg-white rounded-2xl shadow-xl p-8">
-                    {success && (
-                        <div className="mb-6 p-4 bg-green-50 border border-green-200 rounded-lg flex items-center gap-3">
-                            <FaCheckCircle className="text-green-600" />
-                            <span className="text-green-800">{success}</span>
-                        </div>
-                    )}
-
-                    <form onSubmit={handleSubmit} className="space-y-6">
-                        {/* Step 1: Basic Information */}
-                        {currentStep === 1 && (
-                            <div className="space-y-6">
-                                <div className="flex items-center gap-3 mb-6">
-                                    <FaHome className="text-green-600 text-xl" />
-                                    <h2 className="text-2xl font-semibold text-gray-800">Property Details</h2>
-                                </div>
-
-                                {/* Title */}
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                                        Property Title *
-                                    </label>
-                                    <input
-                                        type="text"
-                                        name="title"
-                                        value={form.title}
-                                        onChange={handleChange}
-                                        placeholder="e.g., Spacious 2BHK apartment near Metro Station"
-                                        className={`w-full p-4 border rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500 ${formValidation.title ? 'border-red-500' : 'border-gray-300'
-                                            }`}
-                                    />
-                                    {formValidation.title && (
-                                        <p className="mt-1 text-sm text-red-600">{formValidation.title}</p>
-                                    )}
-                                </div>
-
-                                {/* Description */}
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                                        Description *
-                                    </label>
-                                    <textarea
-                                        name="description"
-                                        value={form.description}
-                                        onChange={handleChange}
-                                        placeholder="Describe your property, its features, nearby amenities..."
-                                        rows={4}
-                                        className={`w-full p-4 border rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500 ${formValidation.description ? 'border-red-500' : 'border-gray-300'
-                                            }`}
-                                    />
-                                    {formValidation.description && (
-                                        <p className="mt-1 text-sm text-red-600">{formValidation.description}</p>
-                                    )}
-                                </div>
-
-                                {/* Rooms and co-living */}
-                                <div className="grid grid-cols-2 gap-6 md:grid-cols-4">
-                                    <div>
-                                        <label htmlFor="beds" className="block text-sm font-medium text-gray-700 mb-2">Bedrooms</label>
-                                        <input id="beds" type="number" min="1" max="20" name="beds" value={form.beds} onChange={handleChange}
-                                            className="w-full p-4 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500" />
-                                    </div>
-                                    <div>
-                                        <label htmlFor="baths" className="block text-sm font-medium text-gray-700 mb-2">Bathrooms</label>
-                                        <input id="baths" type="number" min="1" max="20" name="baths" value={form.baths} onChange={handleChange}
-                                            className="w-full p-4 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500" />
-                                    </div>
-                                    <div className="col-span-2 rounded-xl border border-gray-200 bg-white p-4">
-                                        <label className={`flex items-start gap-3 ${Number(form.beds) < 2 ? 'opacity-50' : 'cursor-pointer'}`}>
-                                            <input type="checkbox" className="mt-1 h-4 w-4 accent-green-700" disabled={Number(form.beds) < 2}
-                                                checked={form.coLiving && Number(form.beds) >= 2}
-                                                onChange={(e) => setForm({ ...form, coLiving: e.target.checked })} />
-                                            <span>
-                                                <span className="block text-sm font-medium text-gray-800">Allow co-living (book by the room)</span>
-                                                <span className="block text-xs text-gray-500">Guests can book single rooms; the rest stay open to other guests. Needs 2+ bedrooms.</span>
-                                            </span>
-                                        </label>
-                                        {form.coLiving && Number(form.beds) >= 2 && (
-                                            <input type="number" min="0" name="roomPrice" value={form.roomPrice} onChange={handleChange}
-                                                placeholder={form.price ? `Room price per night (suggested ₹${Math.ceil(Number(form.price) / Number(form.beds) / 50) * 50})` : 'Room price per night'}
-                                                className="mt-3 w-full p-3 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500" />
-                                        )}
-                                    </div>
-                                </div>
-
-                                {/* Price and Location */}
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                    <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-2">
-                                            ₹ Price per night *
-                                        </label>
-                                        <input
-                                            type="number"
-                                            name="price"
-                                            value={form.price}
-                                            onChange={handleChange}
-                                            placeholder="Enter amount"
-                                            className={`w-full p-4 border rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500 ${formValidation.price ? 'border-red-500' : 'border-gray-300'
-                                                }`}
-                                        />
-                                        {formValidation.price && (
-                                            <p className="mt-1 text-sm text-red-600">{formValidation.price}</p>
-                                        )}
-                                    </div>
-
-                                    <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-2">
-                                            <FaMapMarkerAlt className="inline mr-1" />
-                                            City *
-                                        </label>
-                                        <input
-                                            type="text"
-                                            name="city"
-                                            value={form.city}
-                                            onChange={handleChange}
-                                            placeholder="Enter city name (e.g., Mumbai, Delhi)"
-                                            className={`w-full p-4 border rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500 ${formValidation.city ? 'border-red-500' : 'border-gray-300'
-                                                }`}
-                                        />
-                                        {formValidation.city && (
-                                            <p className="mt-1 text-sm text-red-600">{formValidation.city}</p>
-                                        )}
-                                    </div>
-                                </div>
-
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                                        <FaMapMarkerAlt className="inline mr-1" />
-                                        Location *
-                                    </label>                                        <input
-                                            type="text"
-                                            name="location"
-                                            value={form.location}
-                                            onChange={handleChange}
-                                            placeholder="Area, Landmark, Address"
-                                            className={`w-full p-4 border rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500 ${formValidation.location ? 'border-red-500' : 'border-gray-300'
-                                            }`}
-                                    />
-                                    {formValidation.location && (
-                                        <p className="mt-1 text-sm text-red-600">{formValidation.location}</p>
-                                    )}
-                                    {form.location.length > 2 && (
-                                        <div className="mt-2 p-3 bg-blue-50 rounded-lg">
-                                            <div className="flex items-center gap-2 text-sm text-blue-800">
-                                                <FaInfoCircle />
-                                                <span>Estimated rent range for {form.location}:
-                                                    ${estimatePrice(form.location).min.toLocaleString()} -
-                                                    ${estimatePrice(form.location).max.toLocaleString()}/month
-                                                </span>
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Step 2: Features & Tags */}
-                        {currentStep === 2 && (
-                            <div className="space-y-6">
-                                <div className="flex items-center gap-3 mb-6">
-                                    <FaTags className="text-green-600 text-xl" />
-                                    <h2 className="text-2xl font-semibold text-gray-800">Property Features</h2>
-                                </div>
-
-                                {/* Tags Input */}
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                                        Property Features
-                                    </label>
-                                    <input
-                                        type="text"
-                                        name="tags"
-                                        value={form.tags}
-                                        onChange={handleChange}
-                                        placeholder="Enter features separated by commas"
-                                        className={`w-full p-4 border rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500 ${formValidation.tags ? 'border-red-500' : 'border-gray-300'}`}
-                                    />
-                                    {formValidation.tags && (
-                                        <p className="mt-1 text-sm text-red-600">{formValidation.tags}</p>
-                                    )}
-                                    <p className="mt-1 text-sm text-gray-500">
-                                        Example: Pet-friendly, Parking, Garden, AC, WiFi
-                                    </p>
-
-                                    {getTagsArray().length > 0 && (
-                                        <div className="mt-3">
-                                            <label className="block text-sm font-medium text-gray-700 mb-2">
-                                                Selected Features:
-                                            </label>
-                                            <TagDisplay
-                                                tags={getTagsArray()}
-                                                type="primary"
-                                                size="sm"
-                                            />
-                                        </div>
-                                    )}
-                                </div>
-
-                                {/* Popular Tags */}
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-3">
-                                        Popular Features (Click to add/remove)
-                                    </label>
-                                    <TagDisplay
-                                        tags={popularTags}
-                                        type="primary"
-                                        size="md"
-                                        clickable={true}
-                                        onTagClick={handleTagClick}
-                                        selectedTags={getTagsArray()}
-                                    />
-                                    <p className="mt-2 text-xs italic text-gray-500">
-                                        Click on features to add or remove them from your property
-                                    </p>
-                                </div>
-
-                                {/* Contact Information */}
-                                <div className="bg-gray-50 p-6 rounded-xl">
-                                    <div className="flex items-center gap-3 mb-4">
-                                        <FaUser className="text-green-600" />
-                                        <h3 className="text-lg font-semibold text-gray-800">Contact Information</h3>
-                                    </div>
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                        <div>
-                                            <label className="block text-sm font-medium text-gray-700 mb-2">
-                                                <FaEnvelope className="inline mr-1" />
-                                                Email
-                                            </label>
-                                            <input
-                                                type="email"
-                                                name="ownerEmail"
-                                                value={form.ownerEmail}
-                                                readOnly
-                                                className="w-full p-3 border border-gray-300 rounded-lg bg-gray-100 text-gray-600"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="block text-sm font-medium text-gray-700 mb-2">
-                                                <FaPhone className="inline mr-1" />
-                                                Phone
-                                            </label>
-                                            <input
-                                                type="text"
-                                                name="ownerPhone"
-                                                value={form.ownerPhone}
-                                                readOnly
-                                                className="w-full p-3 border border-gray-300 rounded-lg bg-gray-100 text-gray-600"
-                                            />
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Step 3: Images */}
-                        {currentStep === 3 && (
-                            <div className="space-y-6">
-                                <div className="flex items-center gap-3 mb-6">
-                                    <FaImages className="text-green-600 text-xl" />
-                                    <h2 className="text-2xl font-semibold text-gray-800">Property Images</h2>
-                                </div>
-
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                                        Upload Images *
-                                    </label>
-                                    <div className={`border-2 border-dashed rounded-xl p-8 text-center ${formValidation.images ? 'border-red-500 bg-red-50' : 'border-gray-300 bg-gray-50'
-                                        }`}>
-                                        <FaImages className="text-4xl text-gray-400 mx-auto mb-4" />
-                                        <input
-                                            type="file"
-                                            multiple
-                                            accept="image/*"
-                                            onChange={handleFileChange}
-                                            className="hidden"
-                                            id="image-upload"
-                                        />
-                                        <label
-                                            htmlFor="image-upload"
-                                            className="cursor-pointer text-green-600 hover:text-green-700 font-semibold"
-                                        >
-                                            Click to upload images
-                                        </label>
-                                        <p className="text-sm text-gray-500 mt-2">
-                                            Upload multiple high-quality images to attract more tenants
-                                        </p>
-                                    </div>
-                                    {formValidation.images && (
-                                        <p className="mt-1 text-sm text-red-600">{formValidation.images}</p>
-                                    )}
-                                </div>
-
-                                {/* Image Preview */}
-                                {images.length > 0 && (
-                                    <div>
-                                        <h3 className="text-sm font-medium text-gray-700 mb-3">
-                                            Selected Images ({images.length})
-                                        </h3>
-                                        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                                            {images.map((file, idx) => (
-                                                <div key={idx} className="relative group">
-                                                    <img
-                                                        src={URL.createObjectURL(file)}
-                                                        alt={`preview-${idx}`}
-                                                        className="w-full h-24 object-cover rounded-lg"
-                                                    />
-                                                    <div className="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-30 transition-all rounded-lg" />
-                                                </div>
-                                            ))}
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-                        )}
-
-                        {/* Error Message */}
-                        {error && (
-                            <div className="p-4 bg-red-50 border border-red-200 rounded-lg">
-                                <div className="flex items-center gap-3">
-                                    <div className="text-red-600">⚠️</div>
-                                    <span className="text-red-800">{error}</span>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Navigation Buttons */}
-                        <div className="flex justify-between pt-6">
-                            <button
-                                type="button"
-                                onClick={() => setCurrentStep(Math.max(1, currentStep - 1))}
-                                className={`px-6 py-3 rounded-lg font-semibold transition ${currentStep === 1
-                                    ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                                    : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
-                                    }`}
-                                disabled={currentStep === 1}
-                            >
-                                Previous
-                            </button>
-
-                            {currentStep < 3 ? (
-                                <button
-                                    type="button"
-                                    onClick={() => setCurrentStep(Math.min(3, currentStep + 1))}
-                                    className="px-6 py-3 bg-green-600 text-white rounded-lg font-semibold hover:bg-green-700 transition"
-                                >
-                                    Next
-                                </button>
-                            ) : (
-                                <button
-                                    type="submit"
-                                    disabled={loading}
-                                    className="px-8 py-3 bg-green-600 text-white rounded-lg font-semibold hover:bg-green-700 transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-                                >
-                                    {loading ? (
-                                        <>
-                                            <div className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent" />
-                                            Creating Listing...
-                                        </>
-                                    ) : (
-                                        <>
-                                            <FaCheckCircle />
-                                            Create Listing
-                                        </>
-                                    )}
-                                </button>
-                            )}
-                        </div>
-                    </form>
-                </div>
-
-                {/* Tips Section */}
-                <div className="mt-8 bg-blue-50 border border-blue-200 rounded-xl p-6">
-                    <h3 className="text-lg font-semibold text-blue-800 mb-3 flex items-center gap-2">
-                        <FaInfoCircle />
-                        Tips for a Great Listing
-                    </h3>
-                    <ul className="space-y-2 text-blue-700">
-                        <li>• Use high-quality, well-lit photos showing different rooms</li>
-                        <li>• Write a detailed description highlighting unique features</li>
-                        <li>• Include nearby amenities like schools, hospitals, metro stations</li>
-                        <li>• Set competitive pricing based on location and features</li>
-                        <li>• Respond quickly to inquiries to build trust</li>
-                    </ul>
-                </div>
+function Stepper({ label, value, onChange, min = 1, max = 20 }) {
+    return (
+        <div className="flex items-center justify-between rounded-lg border border-ink/15 bg-white px-4 py-3">
+            <span className="text-[15px]">{label}</span>
+            <div className="flex items-center gap-3">
+                <button type="button" className="grid h-8 w-8 place-items-center rounded-full border border-ink/20 text-ink-soft transition hover:border-ink disabled:opacity-30" onClick={() => onChange(Math.max(min, value - 1))} disabled={value <= min} aria-label={`Fewer ${label.toLowerCase()}`}><FiMinus /></button>
+                <span className="w-6 text-center font-display text-lg num" aria-live="polite">{value}</span>
+                <button type="button" className="grid h-8 w-8 place-items-center rounded-full border border-ink/20 text-ink-soft transition hover:border-ink disabled:opacity-30" onClick={() => onChange(Math.min(max, value + 1))} disabled={value >= max} aria-label={`More ${label.toLowerCase()}`}><FiPlus /></button>
             </div>
         </div>
     );
-};
+}
 
-export default Listings;
+/** Where this price sits among the city's homes, per bedroom: the expectation guests arrive with. */
+function PriceContext({ city, peers, price, beds }) {
+    if (!city) return <p className="text-sm text-ink-muted">Add the city to see how your price compares.</p>;
+    if (peers.length < 2) return <p className="text-sm text-ink-muted">You would be one of the first homes in {city}. There is nothing to compare against yet.</p>;
+    const per = peers.map((l) => l.price / Math.max(1, l.beds || 1));
+    const mine = price > 0 ? price / beds : null;
+    const lo = Math.min(...per, mine ?? Infinity), hi = Math.max(...per, mine ?? 0);
+    const x = (v) => (hi === lo ? 50 : ((v - lo) / (hi - lo)) * 100);
+    const p = mine ? percentileOf(per, mine) : null;
+    const band = p === null ? null : p < 0.34 ? 'below most' : p < 0.67 ? 'in the middle of' : 'above most';
+    return (
+        <div>
+            <div className="relative mt-4 h-10 px-1" aria-hidden>
+                <div className="absolute inset-x-0 top-1/2 h-px bg-ink/15" />
+                {per.map((v, i) => <span key={i} className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-ink/25" style={{ left: `${x(v)}%` }} />)}
+                {mine && (
+                    <span className="absolute top-0 flex -translate-x-1/2 flex-col items-center" style={{ left: `${x(mine)}%` }}>
+                        <span className="-mt-4 text-[11px] font-medium text-clay-700">You</span>
+                        <span className="h-10 w-0.5 bg-clay-500" />
+                    </span>
+                )}
+            </div>
+            <div className="mt-1 flex justify-between text-[12px] text-ink-muted num"><span>{formatINR(Math.round(lo))}</span><span>per bedroom, per night</span><span>{formatINR(Math.round(hi))}</span></div>
+            {band && (
+                <p className="mt-4 text-[15px] leading-relaxed text-ink-soft">
+                    At <span className="text-ink num">{formatINR(Math.round(mine))}</span> a bedroom you are {band} {city}’s <span className="num">{peers.length}</span> homes.
+                    {p >= 0.67 ? ' Guests will arrive expecting more, and your score is measured against that.' : p < 0.34 ? ' Guests will forgive more; meeting expectations is easier.' : ''}
+                </p>
+            )}
+        </div>
+    );
+}
+
+export default function Listings() {
+    const navigate = useNavigate();
+    const user = useMemo(() => { try { return JSON.parse(localStorage.getItem('user')) || {}; } catch { return {}; } }, []);
+    const [form, setForm] = useState({
+        title: '', description: '', city: '', state: '', area: '', landmark: '', location: '',
+        price: '', beds: 1, baths: 1, coLiving: false, roomPrice: '', ownerEmail: user.email || '', ownerPhone: user.phone || '',
+    });
+    const [tags, setTags] = useState([]);
+    const [tagDraft, setTagDraft] = useState('');
+    const [photos, setPhotos] = useState([]); // [{ file, url }]
+    const [dragging, setDragging] = useState(false);
+    const [errors, setErrors] = useState({});
+    const [status, setStatus] = useState({ state: 'idle', message: '' });
+    const [market, setMarket] = useState([]);
+    const fileInput = useRef(null);
+
+    useEffect(() => { fetch(`${API_URL}/listings`).then((r) => (r.ok ? r.json() : [])).then(setMarket).catch(() => {}); }, []);
+    useEffect(() => () => photos.forEach((p) => URL.revokeObjectURL(p.url)), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+    const set = (name) => (e) => { const v = e?.target ? e.target.value : e; setForm((f) => ({ ...f, [name]: v })); setErrors((er) => ({ ...er, [name]: '' })); };
+    const cities = useMemo(() => [...new Set(market.map((l) => l.city).filter(Boolean))].sort(), [market]);
+    const peers = useMemo(() => market.filter((l) => (l.city || '').toLowerCase() === form.city.trim().toLowerCase()), [market, form.city]);
+    const claims = useMemo(() => listingClaims({ title: form.title, tags, description: form.description }), [form.title, form.description, tags]);
+    const grouped = claims.reduce((g, id) => { const k = ASPECT_LABEL[CLAIMS[id].aspect]; (g[k] ||= []).push(CLAIMS[id].label); return g; }, {});
+    const price = Number(form.price) || 0;
+    const canShare = form.beds >= 2;
+    const suggestedRoom = price && canShare ? Math.ceil(price / form.beds / 50) * 50 : null;
+
+    const addPhotos = (files) => {
+        const next = [...files].filter((f) => f.type.startsWith('image/')).slice(0, MAX_PHOTOS - photos.length).map((file) => ({ file, url: URL.createObjectURL(file) }));
+        if (next.length) { setPhotos((p) => [...p, ...next]); setErrors((e) => ({ ...e, photos: '' })); }
+    };
+    const removePhoto = (i) => setPhotos((p) => { URL.revokeObjectURL(p[i].url); return p.filter((_, j) => j !== i); });
+    const makeCover = (i) => setPhotos((p) => [p[i], ...p.filter((_, j) => j !== i)]);
+    const toggleTag = (t) => setTags((ts) => (ts.includes(t) ? ts.filter((x) => x !== t) : [...ts, t]));
+    const addTag = () => { const t = tagDraft.trim().slice(0, 30); if (t && !tags.some((x) => x.toLowerCase() === t.toLowerCase())) setTags((ts) => [...ts, t]); setTagDraft(''); };
+
+    const done = {
+        home: form.title.trim().length >= 6 && form.description.trim().length >= 40,
+        place: !!form.city.trim() && !!form.location.trim(),
+        photos: photos.length > 0,
+        offers: tags.length > 0,
+        price: price > 0,
+        contact: !!form.ownerEmail.trim(),
+    };
+    const remaining = Object.values(done).filter((d) => !d).length;
+
+    const validate = () => {
+        const e = {};
+        if (form.title.trim().length < 6) e.title = 'Give the home a name of at least 6 characters.';
+        if (form.description.trim().length < 40) e.description = 'A few sentences, at least 40 characters, so guests know what to expect.';
+        if (!form.city.trim()) e.city = 'Which city is it in?';
+        if (!form.location.trim()) e.location = 'Add the street address. Guests only see the area until they book.';
+        if (!photos.length) e.photos = 'Add at least one photo.';
+        if (!tags.length) e.tags = 'Pick at least one thing the home offers.';
+        if (!(price > 0)) e.price = 'Set a nightly price.';
+        if (!form.ownerEmail.trim()) e.ownerEmail = 'Guests and Boulevard need a way to reach you.';
+        setErrors(e);
+        if (Object.keys(e).length) document.querySelector(`[data-field="${Object.keys(e)[0]}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return !Object.keys(e).length;
+    };
+
+    const submit = async (e) => {
+        e.preventDefault();
+        if (!validate()) return;
+        setStatus({ state: 'saving', message: '' });
+        const fd = new FormData();
+        for (const k of ['title', 'description', 'city', 'state', 'area', 'landmark', 'location', 'ownerEmail', 'ownerPhone']) if (form[k].trim()) fd.append(k, form[k].trim());
+        fd.append('price', String(Math.round(price)));
+        fd.append('beds', String(form.beds));
+        fd.append('baths', String(form.baths));
+        if (form.coLiving && canShare) {
+            fd.append('coLiving[enabled]', 'true');
+            fd.append('coLiving[roomPrice]', String(Math.round(Number(form.roomPrice) || suggestedRoom)));
+            fd.append('coLiving[houseRules][]', 'Quiet hours after 10pm');
+            fd.append('coLiving[houseRules][]', 'Shared kitchen, clean as you go');
+        }
+        tags.forEach((t) => fd.append('tags[]', t));
+        photos.forEach((p) => fd.append('images', p.file));
+        try {
+            const res = await fetch(`${API_URL}/listings`, { method: 'POST', headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }, body: fd });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || data.errors?.map((x) => `${x.path}: ${x.msg}`).join(', ') || 'Could not publish the listing.');
+            setStatus({ state: 'done', message: '' });
+            setTimeout(() => navigate(data._id ? `/listing/${data._id}` : '/listing'), 900);
+        } catch (err) {
+            setStatus({ state: 'error', message: err.message });
+        }
+    };
+
+    const preview = {
+        _id: 'preview', title: form.title || 'Your home’s name', city: form.city || 'City', area: form.area, location: form.location,
+        price: price || 0, beds: form.beds, baths: form.baths, images: photos.map((p) => p.url), tags,
+        coLiving: form.coLiving && canShare ? { enabled: true, roomPrice: Number(form.roomPrice) || suggestedRoom } : undefined,
+    };
+
+    return (
+        <>
+            <Seo title="Host your home" description="List your home on Boulevard." />
+            <main className="container-page pb-32 pt-28">
+                <header className="max-w-3xl pb-10">
+                    <p className="kicker">Host your home</p>
+                    <h1 className="mt-3 font-display text-[2.6rem] font-medium leading-[1.05] tracking-tight sm:text-[3.4rem]">Describe it as it is</h1>
+                    <p className="mt-4 text-[17px] leading-relaxed text-ink-soft">
+                        Every promise in your listing is checked against what guests say after they stay. Homes that deliver what they describe rank higher, so the honest version of your home is also the one that does best here.
+                    </p>
+                </header>
+
+                <form onSubmit={submit} noValidate className="grid gap-12 lg:grid-cols-[minmax(0,1fr)_360px] xl:gap-20">
+                    <div>
+                        <Section n={1} title="The home" hint="Name it after what makes it itself, not a list of features." done={done.home}>
+                            <div data-field="title">
+                                <Field label="Name" error={errors.title} aside={`${form.title.length}/70`}>
+                                    <input className="input font-display text-xl" maxLength={70} value={form.title} onChange={set('title')} placeholder="e.g. Courtyard flat behind the old market" />
+                                </Field>
+                            </div>
+                            <div data-field="description">
+                                <Field label="Description" error={errors.description} aside={`${form.description.length}/1500`}>
+                                    <textarea className="input min-h-[160px] resize-y leading-relaxed" maxLength={1500} value={form.description} onChange={set('description')} placeholder="The light in the morning, the walk to the market, the bed that guests mention. Say what is true; the review checks will." />
+                                </Field>
+                            </div>
+                            <div className="grid gap-3 sm:grid-cols-2">
+                                <Stepper label="Bedrooms" value={form.beds} onChange={set('beds')} />
+                                <Stepper label="Bathrooms" value={form.baths} onChange={set('baths')} />
+                            </div>
+                        </Section>
+
+                        <Section n={2} title="Where it is" hint="Guests see the neighbourhood. The full address is shared once they book." done={done.place}>
+                            <div className="grid gap-5 sm:grid-cols-2">
+                                <div data-field="city">
+                                    <Field label="City" error={errors.city}>
+                                        <input className="input" list="host-cities" value={form.city} onChange={set('city')} placeholder="Bangalore" autoComplete="address-level2" />
+                                        <datalist id="host-cities">{cities.map((c) => <option key={c} value={c} />)}</datalist>
+                                    </Field>
+                                </div>
+                                <Field label="State"><input className="input" value={form.state} onChange={set('state')} placeholder="Karnataka" autoComplete="address-level1" /></Field>
+                                <Field label="Neighbourhood"><input className="input" value={form.area} onChange={set('area')} placeholder="Indiranagar" /></Field>
+                                <Field label="Nearby landmark" aside="optional"><input className="input" value={form.landmark} onChange={set('landmark')} placeholder="100 Feet Road" /></Field>
+                            </div>
+                            <div data-field="location">
+                                <Field label="Street address" error={errors.location}><input className="input" value={form.location} onChange={set('location')} placeholder="House number, street" autoComplete="street-address" /></Field>
+                            </div>
+                        </Section>
+
+                        <Section n={3} title="Photos" hint="The first one is the cover. Daylight, wide, no filters." done={done.photos}>
+                            <div data-field="photos">
+                                <div
+                                    onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+                                    onDragLeave={() => setDragging(false)}
+                                    onDrop={(e) => { e.preventDefault(); setDragging(false); addPhotos(e.dataTransfer.files); }}
+                                    className={`rounded-xl border border-dashed transition ${dragging ? 'border-forest-700 bg-forest-50' : 'border-ink/25 bg-white'} ${photos.length ? 'p-3' : 'p-10'}`}
+                                >
+                                    {photos.length === 0 ? (
+                                        <button type="button" onClick={() => fileInput.current?.click()} className="mx-auto flex flex-col items-center text-center">
+                                            <FiImage className="text-ink-muted" size={28} />
+                                            <span className="mt-3 text-[15px] font-medium text-ink">Drop photos here, or choose files</span>
+                                            <span className="mt-1 text-sm text-ink-muted">Up to {MAX_PHOTOS}. JPG or PNG.</span>
+                                        </button>
+                                    ) : (
+                                        <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                                            {photos.map((p, i) => (
+                                                <li key={p.url} className={`group relative overflow-hidden rounded-lg ${i === 0 ? 'col-span-2 row-span-2' : ''}`}>
+                                                    <img src={p.url} alt="" className="aspect-[4/3] h-full w-full object-cover" />
+                                                    {i === 0 ? <span className="absolute left-2 top-2 rounded bg-white/95 px-2 py-0.5 text-[12px] font-medium">Cover</span>
+                                                        : <button type="button" onClick={() => makeCover(i)} className="absolute left-2 top-2 rounded bg-white/95 px-2 py-0.5 text-[12px] opacity-0 transition focus:opacity-100 group-hover:opacity-100">Make cover</button>}
+                                                    <button type="button" onClick={() => removePhoto(i)} className="absolute right-2 top-2 grid h-7 w-7 place-items-center rounded-full bg-white/95 text-ink opacity-0 transition focus:opacity-100 group-hover:opacity-100" aria-label={`Remove photo ${i + 1}`}><FiX /></button>
+                                                </li>
+                                            ))}
+                                            {photos.length < MAX_PHOTOS && (
+                                                <li><button type="button" onClick={() => fileInput.current?.click()} className="grid aspect-[4/3] w-full place-items-center rounded-lg border border-ink/15 text-sm text-ink-soft transition hover:border-ink">Add more</button></li>
+                                            )}
+                                        </ul>
+                                    )}
+                                    <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(e) => { addPhotos(e.target.files); e.target.value = ''; }} />
+                                </div>
+                                {errors.photos && <p className="mt-1.5 text-[13px] text-clay-700">{errors.photos}</p>}
+                            </div>
+                        </Section>
+
+                        <Section n={4} title="What it offers" hint="Only what works today. A listed amenity that fails costs more than one you left out." done={done.offers}>
+                            <div data-field="tags" className="flex flex-wrap gap-2">
+                                {[...SUGGESTED_TAGS, ...tags.filter((t) => !SUGGESTED_TAGS.includes(t))].map((t) => {
+                                    const on = tags.includes(t);
+                                    return (
+                                        <button key={t} type="button" aria-pressed={on} onClick={() => toggleTag(t)}
+                                            className={`rounded-full border px-3.5 py-1.5 text-sm transition ${on ? 'border-ink bg-ink text-white' : 'border-ink/20 bg-white text-ink-soft hover:border-ink'}`}>
+                                            {t}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                            <div className="flex gap-2">
+                                <input className="input" value={tagDraft} onChange={(e) => setTagDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(); } }} placeholder="Something else, e.g. Rooftop terrace" maxLength={30} aria-label="Add your own" />
+                                <button type="button" className="btn-secondary shrink-0" onClick={addTag} disabled={!tagDraft.trim()}>Add</button>
+                            </div>
+                            {errors.tags && <p className="text-[13px] text-clay-700">{errors.tags}</p>}
+                        </Section>
+
+                        <Section n={5} title="Price" hint="Per night for the whole home." done={done.price}>
+                            <div data-field="price" className="max-w-xs">
+                                <Field label="Nightly price" error={errors.price}>
+                                    <div className="relative">
+                                        <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 font-display text-2xl text-ink-muted">₹</span>
+                                        <input className="input pl-10 font-display text-2xl num" inputMode="numeric" value={form.price} onChange={(e) => set('price')(e.target.value.replace(/[^\d]/g, '').slice(0, 7))} placeholder="4,500" />
+                                    </div>
+                                </Field>
+                            </div>
+                            <PriceContext city={form.city.trim()} peers={peers} price={price} beds={form.beds} />
+                            <div className={`rounded-xl border border-ink/10 bg-white p-5 ${canShare ? '' : 'opacity-60'}`}>
+                                <label className={`flex items-start gap-3 ${canShare ? 'cursor-pointer' : ''}`}>
+                                    <input type="checkbox" className="mt-1 h-4 w-4 accent-forest-700" disabled={!canShare} checked={form.coLiving && canShare} onChange={(e) => set('coLiving')(e.target.checked)} />
+                                    <span>
+                                        <span className="block text-[15px] font-medium">Also rent rooms on their own</span>
+                                        <span className="mt-0.5 block text-sm text-ink-muted">{canShare ? 'Solo travellers can book a single bedroom and share the common spaces. Whole-home bookings still block every room.' : 'Needs at least two bedrooms.'}</span>
+                                    </span>
+                                </label>
+                                {form.coLiving && canShare && (
+                                    <div className="mt-4 max-w-xs pl-7">
+                                        <Field label="Room price per night" aside={suggestedRoom ? `suggested ${formatINR(suggestedRoom)}` : null}>
+                                            <input className="input num" inputMode="numeric" value={form.roomPrice} onChange={(e) => set('roomPrice')(e.target.value.replace(/[^\d]/g, '').slice(0, 6))} placeholder={suggestedRoom ? String(suggestedRoom) : ''} />
+                                        </Field>
+                                    </div>
+                                )}
+                            </div>
+                        </Section>
+
+                        <Section n={6} title="How to reach you" hint="Used for booking requests. Never shown on the listing." done={done.contact}>
+                            <div className="grid gap-5 sm:grid-cols-2">
+                                <div data-field="ownerEmail"><Field label="Email" error={errors.ownerEmail}><input className="input" type="email" value={form.ownerEmail} onChange={set('ownerEmail')} autoComplete="email" /></Field></div>
+                                <Field label="Phone" aside="optional"><input className="input" type="tel" value={form.ownerPhone} onChange={set('ownerPhone')} autoComplete="tel" /></Field>
+                            </div>
+                        </Section>
+                    </div>
+
+                    <aside className="lg:sticky lg:top-24 lg:self-start">
+                        <p className="kicker">Preview</p>
+                        <div className="mt-4" inert="">
+                            {photos.length ? <ListingCard listing={preview} /> : (
+                                <div>
+                                    <div className="grid aspect-[16/9] place-items-center rounded-lg border border-dashed border-ink/20 bg-sand-100 text-sm text-ink-muted">Cover photo</div>
+                                    <p className="mt-3 text-[12px] uppercase tracking-[0.14em] text-ink-muted">{[form.area, form.city].filter(Boolean).join(', ') || 'Neighbourhood, City'}</p>
+                                    <p className="mt-1 font-display text-xl">{preview.title}</p>
+                                    <p className="mt-1 text-sm text-ink-muted num">{form.beds} bedroom{form.beds > 1 ? 's' : ''} · {form.baths} bath{form.baths > 1 ? 's' : ''}</p>
+                                    <p className="mt-2 text-[15px]"><span className="font-semibold num">{price ? formatINR(price) : '₹—'}</span> <span className="text-ink-muted">night</span></p>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="mt-8 border-t border-ink/10 pt-6">
+                            <h3 className="font-display text-lg">Promises guests will check</h3>
+                            {claims.length ? (
+                                <dl className="mt-3 space-y-3">
+                                    {Object.entries(grouped).map(([k, labels]) => (
+                                        <div key={k}>
+                                            <dt className="text-[11px] uppercase tracking-[0.14em] text-ink-muted">{k}</dt>
+                                            <dd className="mt-1 text-[15px] text-ink">{labels.join(', ')}</dd>
+                                        </div>
+                                    ))}
+                                </dl>
+                            ) : <p className="mt-2 text-sm text-ink-muted">None yet. As you describe the home, the promises it makes appear here.</p>}
+                            <p className="mt-4 text-[13px] leading-relaxed text-ink-muted">After each stay, guests’ words are read for these. A kept promise lifts your Fidelity score; a broken one lowers it more than a kept one lifts it.</p>
+                        </div>
+
+                        <div className="mt-8 border-t border-ink/10 pt-6">
+                            {status.state === 'error' && <p role="alert" className="mb-4 text-sm text-clay-700">{status.message}</p>}
+                            {Object.values(errors).some(Boolean) && status.state !== 'error' && <p role="alert" className="mb-4 text-sm text-clay-700">A few things still need attention.</p>}
+                            <button type="submit" className="btn-primary btn-lg w-full" disabled={status.state === 'saving' || status.state === 'done'}>
+                                {status.state === 'saving' ? 'Publishing…' : status.state === 'done' ? 'Published' : 'Publish listing'}
+                            </button>
+                            <p className="mt-3 text-center text-[13px] text-ink-muted">{remaining ? `${remaining} section${remaining > 1 ? 's' : ''} left` : 'Ready to publish'}</p>
+                        </div>
+                    </aside>
+                </form>
+            </main>
+        </>
+    );
+}

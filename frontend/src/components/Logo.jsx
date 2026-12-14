@@ -13,11 +13,9 @@ export function LogoMark({ className = 'h-9 w-9' }) {
 
 export default function Logo({ light = false, className = '' }) {
     return (
-        <Link to="/" className={`group flex items-center gap-2.5 ${className}`} aria-label="Boulevard home">
-            <LogoMark className="h-9 w-9 transition-transform duration-300 group-hover:-rotate-6" />
-            <span className={`font-display text-[1.35rem] font-semibold tracking-tight ${light ? 'text-white' : 'text-ink'}`}>
-                Boulevard
-            </span>
+        <Link to="/" className={`flex items-baseline gap-1 ${className}`} aria-label="Boulevard home">
+            <span className={`font-display text-[1.45rem] font-medium tracking-[-0.02em] ${light ? 'text-white' : 'text-ink'}`}>Boulevard</span>
+            <span className={`h-1.5 w-1.5 rounded-full ${light ? 'bg-white/80' : 'bg-clay-500'}`} aria-hidden="true" />
         </Link>
     );
 }

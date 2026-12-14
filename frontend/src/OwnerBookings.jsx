@@ -1,317 +1,301 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { API_URL } from './config';
+import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { FiArrowRight, FiChevronDown, FiClock } from 'react-icons/fi';
+import Seo from './components/Seo';
+import { FidelityBadge } from './components/FidelityScore';
+import { DAY, range, nights, what, place, useApi, useNow, Photo } from './components/trip';
+import { formatINR } from './services/aiService';
 
-const OwnerBookings = () => {
-    const [properties, setProperties] = useState([]);
-    const [selectedProperty, setSelectedProperty] = useState(null);
-    const [bookings, setBookings] = useState([]);
-    const [loading, setLoading] = useState(true);
+const PILLARS = [['stay', 'The home'], ['utilities', 'Amenities'], ['location', 'Location'], ['value', 'Value'], ['reliability', 'Reliability']];
+const firstName = (n = '') => n.split(/\s+/)[0] || 'Guest';
+
+/** Host-side cancel. Says plainly what it costs the guest and the home before it runs. */
+function HostCancelPanel({ booking, api, onDone, onClose }) {
+    const [working, setWorking] = useState(false);
     const [error, setError] = useState('');
-    const navigate = useNavigate();
-
-    useEffect(() => {
-        fetchOwnerProperties();
-    }, []);
-
-    useEffect(() => {
-        if (selectedProperty) {
-            fetchPropertyBookings(selectedProperty._id);
-        }
-    }, [selectedProperty]);
-
-    const fetchOwnerProperties = async () => {
-        try {
-            const token = localStorage.getItem('token');
-            if (!token) {
-                navigate('/login');
-                return;
-            }
-
-            const res = await fetch(`${API_URL}/listings`, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'Failed to fetch properties');
-
-            // Filter properties owned by current user
-            const user = JSON.parse(localStorage.getItem('user'));
-            const ownedProperties = data.filter(property => property.owner._id === user.id);
-            setProperties(ownedProperties);
-
-            if (ownedProperties.length > 0) {
-                setSelectedProperty(ownedProperties[0]);
-            }
-        } catch (err) {
-            setError(err.message);
-        }
-        setLoading(false);
+    const paid = booking.status === 'confirmed';
+    const run = async () => {
+        setWorking(true); setError('');
+        try { await api(`/bookings/${booking._id}/reject`, { method: 'PATCH' }); onDone(); } catch (e) { setError(e.message); setWorking(false); }
     };
-
-    const fetchPropertyBookings = async (propertyId) => {
-        try {
-            const token = localStorage.getItem('token');
-            const res = await fetch(`${API_URL}/bookings/listing/${propertyId}`, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'Failed to fetch bookings');
-            setBookings(data);
-        } catch (err) {
-            setError(err.message);
-            setBookings([]);
-        }
-    };
-
-    const approveBooking = async (bookingId) => {
-        try {
-            const token = localStorage.getItem('token');
-            const res = await fetch(`${API_URL}/bookings/${bookingId}/approve`, {
-                method: 'PATCH',
-                headers: { Authorization: `Bearer ${token}` }
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'Failed to approve booking');
-
-            // Update local state
-            setBookings(bookings.map(booking =>
-                booking._id === bookingId
-                    ? { ...booking, status: 'confirmed' }
-                    : booking
-            ));
-            alert('Booking approved successfully!');
-        } catch (err) {
-            alert('Error approving booking: ' + err.message);
-        }
-    };
-
-    const rejectBooking = async (bookingId) => {
-        if (!confirm('Are you sure you want to reject this booking?')) {
-            return;
-        }
-
-        try {
-            const token = localStorage.getItem('token');
-            const res = await fetch(`${API_URL}/bookings/${bookingId}/reject`, {
-                method: 'PATCH',
-                headers: { Authorization: `Bearer ${token}` }
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'Failed to reject booking');
-
-            // Update local state
-            setBookings(bookings.map(booking =>
-                booking._id === bookingId
-                    ? { ...booking, status: 'cancelled' }
-                    : booking
-            ));
-            alert('Booking rejected successfully!');
-        } catch (err) {
-            alert('Error rejecting booking: ' + err.message);
-        }
-    };
-
-    const getStatusColor = (status) => {
-        switch (status) {
-            case 'pending': return 'bg-yellow-100 text-yellow-800';
-            case 'confirmed': return 'bg-green-100 text-green-800';
-            case 'cancelled': return 'bg-red-100 text-red-800';
-            default: return 'bg-gray-100 text-gray-800';
-        }
-    };
-
-    const getStatusIcon = (status) => {
-        switch (status) {
-            case 'pending': return '⏳';
-            case 'confirmed': return '✅';
-            case 'cancelled': return '❌';
-            default: return '❓';
-        }
-    };
-
-    const formatDate = (dateString) => {
-        return new Date(dateString).toLocaleDateString('en-GB', {
-            day: 'numeric',
-            month: 'short',
-            year: 'numeric'
-        });
-    };
-
-    const calculateNights = (startDate, endDate) => {
-        const start = new Date(startDate);
-        const end = new Date(endDate);
-        return Math.ceil((end - start) / (1000 * 60 * 60 * 24));
-    };
-
-    if (loading) {
-        return (
-            <div className="max-w-6xl mx-auto px-4 py-10 mt-24">
-                <div className="text-center">
-                    <div className="text-gray-500">Loading your properties...</div>
-                </div>
-            </div>
-        );
-    }
-
-    if (properties.length === 0) {
-        return (
-            <div className="max-w-6xl mx-auto px-4 py-10 mt-24">
-                <div className="text-center py-12">
-                    <h1 className="text-3xl font-bold text-green-700 mb-4">Property Bookings</h1>
-                    <div className="text-gray-500 text-lg mb-4">
-                        You don't have any properties listed yet
-                    </div>
-                    <button
-                        onClick={() => navigate('/createListing')}
-                        className="bg-green-600 hover:bg-green-700 text-white px-6 py-2 rounded transition"
-                    >
-                        Create Your First Listing
-                    </button>
-                </div>
-            </div>
-        );
-    }
-
     return (
-        <div className="max-w-6xl mx-auto px-4 py-10 mt-24">
-            <div className="mb-8">
-                <h1 className="text-3xl font-bold text-green-700 mb-4">Property Bookings</h1>
-                <p className="text-gray-600">Manage bookings for your properties</p>
-            </div>
-
-            {error && (
-                <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mb-6">
-                    {error}
-                </div>
-            )}
-
-            <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-                {/* Properties Sidebar */}
-                <div className="lg:col-span-1">
-                    <h2 className="text-lg font-semibold mb-4">Your Properties</h2>
-                    <div className="space-y-2">
-                        {properties.map(property => (
-                            <button
-                                key={property._id}
-                                onClick={() => setSelectedProperty(property)}
-                                className={`w-full text-left p-3 rounded-lg border transition ${selectedProperty?._id === property._id
-                                    ? 'bg-green-50 border-green-200 text-green-700'
-                                    : 'bg-white border-gray-200 hover:bg-gray-50'
-                                    }`}
-                            >
-                                <div className="font-medium truncate">{property.title}</div>
-                                <div className="text-sm text-gray-500 truncate">{property.location}</div>
-                                <div className="text-sm font-medium text-green-600">
-                                    ₹{property.price?.toLocaleString()}/night
-                                </div>
-                            </button>
-                        ))}
-                    </div>
-                </div>
-
-                {/* Bookings Content */}
-                <div className="lg:col-span-3">
-                    {selectedProperty && (
-                        <>
-                            <div className="bg-white rounded-lg shadow-md p-6 mb-6">
-                                <div className="flex items-center gap-4">
-                                    {selectedProperty.images?.length > 0 && (
-                                        <img
-                                            src={selectedProperty.images[0]}
-                                            alt={selectedProperty.title}
-                                            className="w-16 h-16 object-cover rounded-lg"
-                                        />
-                                    )}
-                                    <div>
-                                        <h2 className="text-xl font-semibold">{selectedProperty.title}</h2>
-                                        <p className="text-gray-600">{selectedProperty.location}</p>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className="bg-white rounded-lg shadow-md">
-                                <div className="p-6 border-b border-gray-200">
-                                    <h3 className="text-lg font-semibold">
-                                        Bookings ({bookings.length})
-                                    </h3>
-                                </div>
-
-                                {bookings.length === 0 ? (
-                                    <div className="p-6 text-center text-gray-500">
-                                        No bookings found for this property
-                                    </div>
-                                ) : (
-                                    <div className="divide-y divide-gray-200">
-                                        {bookings.map(booking => (
-                                            <div key={booking._id} className="p-6">
-                                                <div className="flex justify-between items-start mb-4">
-                                                    <div>
-                                                        <h4 className="font-semibold text-gray-900">
-                                                            {booking.user?.name || 'Guest'}
-                                                        </h4>
-                                                        <p className="text-sm text-gray-600">
-                                                            {booking.user?.email}
-                                                        </p>
-                                                    </div>
-                                                    <span className={`px-3 py-1 rounded-full text-sm font-medium ${getStatusColor(booking.status)}`}>
-                                                        {getStatusIcon(booking.status)} {booking.status.charAt(0).toUpperCase() + booking.status.slice(1)}
-                                                    </span>
-                                                </div>
-
-                                                <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-4">
-                                                    <div>
-                                                        <p className="text-sm text-gray-500">Check-in</p>
-                                                        <p className="font-medium">{formatDate(booking.startDate)}</p>
-                                                    </div>
-                                                    <div>
-                                                        <p className="text-sm text-gray-500">Check-out</p>
-                                                        <p className="font-medium">{formatDate(booking.endDate)}</p>
-                                                    </div>
-                                                    <div>
-                                                        <p className="text-sm text-gray-500">Duration</p>
-                                                        <p className="font-medium">
-                                                            {calculateNights(booking.startDate, booking.endDate)} nights
-                                                        </p>
-                                                    </div>
-                                                    <div>
-                                                        <p className="text-sm text-gray-500">Amount</p>
-                                                        <p className="font-bold text-green-600">
-                                                            ₹{booking.price?.toLocaleString()}
-                                                        </p>
-                                                    </div>
-                                                </div>
-
-                                                {booking.status === 'pending' && (
-                                                    <div className="flex gap-2">
-                                                        <button
-                                                            onClick={() => approveBooking(booking._id)}
-                                                            className="px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700 transition"
-                                                        >
-                                                            Approve
-                                                        </button>
-                                                        <button
-                                                            onClick={() => rejectBooking(booking._id)}
-                                                            className="px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700 transition"
-                                                        >
-                                                            Reject
-                                                        </button>
-                                                    </div>
-                                                )}
-
-                                                <div className="text-xs text-gray-500 mt-2">
-                                                    Booking ID: {booking._id}
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-                        </>
-                    )}
-                </div>
+        <div className="col-span-full mt-3 rounded-lg border border-clay-200 bg-clay-50 p-4" role="group" aria-label="Confirm cancellation">
+            <p className="text-sm text-ink">
+                {paid
+                    ? <>{firstName(booking.user?.name)} gets a full refund of <span className="font-semibold num">{formatINR(booking.price)}</span> and an email. A cancelled confirmed stay also lowers this home’s Reliability score.</>
+                    : <>{firstName(booking.user?.name)} hasn’t paid yet. Declining releases the dates and tells them by email.</>}
+            </p>
+            {error && <p role="alert" className="mt-2 text-sm text-clay-700">{error}</p>}
+            <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" className="btn-primary bg-clay-700 hover:bg-clay-800" onClick={run} disabled={working}>{working ? 'Working…' : paid ? 'Cancel and refund' : 'Decline hold'}</button>
+                <button type="button" className="btn-secondary" onClick={onClose} disabled={working}>Keep it</button>
             </div>
         </div>
     );
-};
+}
 
-export default OwnerBookings;
+function BookingRow({ b, api, onChange, now, kind }) {
+    const [confirming, setConfirming] = useState(false);
+    const left = b.holdExpiresAt ? Math.max(0, new Date(b.holdExpiresAt) - now) : null;
+    const days = Math.ceil((new Date(b.startDate) - now) / DAY);
+    return (
+        <li className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 py-4 sm:grid-cols-[auto_1fr_auto] sm:items-center">
+            <span aria-hidden className={`grid h-10 w-10 place-items-center rounded-full text-sm font-medium ${kind === 'cancelled' || kind === 'past' ? 'bg-sand-100 text-ink-soft' : 'bg-forest-900 text-white'}`}>{firstName(b.user?.name)[0]?.toUpperCase()}</span>
+            <div className="min-w-0">
+                <p className="font-medium text-ink">
+                    {b.user?.name || 'Guest'}
+                    {kind === 'upcoming' && <span className="ml-2 text-[13px] font-normal text-forest-700">{days <= 0 ? 'Staying now' : days === 1 ? 'Arrives tomorrow' : `Arrives in ${days} days`}</span>}
+                    {kind === 'hold' && <span className="ml-2 inline-flex items-center gap-1 text-[13px] font-normal text-clay-700"><FiClock size={12} /> Paying now{left != null ? ` · ${Math.ceil(left / 60000)} min left` : ''}</span>}
+                    {kind === 'cancelled' && <span className="ml-2 text-[13px] font-normal text-ink-muted">{b.cancelledBy === 'host' ? 'Cancelled by you' : b.cancelledBy === 'system' ? 'Released' : 'Guest cancelled'}</span>}
+                </p>
+                <p className="text-sm text-ink-muted">{range(b)} · {nights(b)} night{nights(b) > 1 ? 's' : ''} · {what(b)}</p>
+                {kind !== 'cancelled' && b.user?.email && b.status === 'confirmed' && <a href={`mailto:${b.user.email}`} className="text-sm text-forest-800 hover:underline">{b.user.email}</a>}
+            </div>
+            <div className="col-start-2 flex items-center gap-4 sm:col-start-auto sm:justify-end">
+                <span className={`num text-[15px] ${kind === 'cancelled' ? 'text-ink-muted line-through' : 'font-medium text-ink'}`}>{formatINR(b.price)}</span>
+                {(kind === 'upcoming' || kind === 'hold') && !confirming && (
+                    <button type="button" onClick={() => setConfirming(true)} className="text-sm text-ink-soft underline-offset-4 hover:text-ink hover:underline">{kind === 'hold' ? 'Decline' : 'Cancel stay'}</button>
+                )}
+            </div>
+            {confirming && <HostCancelPanel booking={b} api={api} onDone={onChange} onClose={() => setConfirming(false)} />}
+        </li>
+    );
+}
+
+function Group({ title, items, children, collapsed = false }) {
+    const [open, setOpen] = useState(!collapsed);
+    if (!items.length) return null;
+    return (
+        <section className="border-t border-ink/10 pt-5">
+            <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex w-full items-baseline justify-between text-left">
+                <h3 className="font-display text-[1.2rem] font-medium">{title} <span className="ml-1 font-sans text-sm text-ink-muted">{items.length}</span></h3>
+                <FiChevronDown className={`text-ink-muted transition ${open ? 'rotate-180' : ''}`} />
+            </button>
+            {open && <ul className="divide-y divide-ink/10">{children}</ul>}
+        </section>
+    );
+}
+
+/** What the scorer knows about this home, including the levers guests never see. */
+function ScorePanel({ score }) {
+    if (!score) {
+        return (
+            <div className="rounded-xl border border-ink/10 bg-white p-5">
+                <p className="text-[13px] text-ink-muted">Fidelity score</p>
+                <p className="mt-2 font-display text-[1.3rem] font-medium">Not scored yet</p>
+                <p className="mt-2 text-sm leading-relaxed text-ink-soft">The score comes from what guests say after real stays. Your first reviews and post-stay feedback start it.</p>
+            </div>
+        );
+    }
+    const claims = (score.claims || []).filter((c) => c.confirmed + c.contradicted >= 0.5).slice(0, 6);
+    return (
+        <div className="rounded-xl border border-ink/10 bg-white p-5">
+            <div className="flex items-center gap-4">
+                <FidelityBadge fidelity={score} size={64} />
+                <div>
+                    <p className="text-[13px] text-ink-muted">Fidelity score</p>
+                    <p className="font-display text-[1.3rem] font-medium leading-tight">{score.cityRank && score.cityCount ? `#${score.cityRank} of ${score.cityCount} in ${score.city?.replace(/\b\w/g, (m) => m.toUpperCase())}` : `${score.score} of 100`}</p>
+                    <p className="text-[13px] text-ink-muted num">Likely between {Math.round(score.lower)} and {Math.round(score.upper)}</p>
+                </div>
+            </div>
+
+            <dl className="mt-5 space-y-2.5">
+                {PILLARS.map(([k, label]) => {
+                    const p = score.pillars?.[k];
+                    if (!p) return null;
+                    return (
+                        <div key={k} className="grid grid-cols-[96px_1fr_28px] items-center gap-3 text-sm">
+                            <dt className="text-ink-soft">{label}</dt>
+                            <dd className="h-1.5 overflow-hidden rounded-full bg-ink/10"><span className="block h-full rounded-full bg-forest-700" style={{ width: `${Math.round(p.score)}%` }} /></dd>
+                            <dd className="text-right num text-ink">{Math.round(p.score)}</dd>
+                        </div>
+                    );
+                })}
+            </dl>
+
+            {score.levers?.length > 0 && (
+                <div className="mt-5 border-t border-ink/10 pt-4">
+                    <p className="text-sm font-medium text-ink">What would raise it</p>
+                    <ul className="mt-2 space-y-1.5 text-sm text-ink-soft">
+                        {score.levers.map((l) => <li key={l} className="flex gap-2"><span aria-hidden className="mt-2 h-1 w-1 shrink-0 rounded-full bg-forest-700" />{l}</li>)}
+                    </ul>
+                </div>
+            )}
+
+            {claims.length > 0 && (
+                <div className="mt-5 border-t border-ink/10 pt-4">
+                    <p className="text-sm font-medium text-ink">Promises guests checked</p>
+                    <ul className="mt-2 space-y-1.5 text-sm">
+                        {claims.map((c) => (
+                            <li key={c.id} className="flex items-baseline justify-between gap-3">
+                                <span className="text-ink-soft">{c.label}</span>
+                                <span className={`num ${c.contradicted > c.confirmed ? 'text-clay-700' : 'text-ink'}`}>{Math.round(c.confirmed)} kept · {Math.round(c.contradicted)} not</span>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
+
+            <p className="mt-5 text-[13px] text-ink-muted">Guests see the score and the five areas. The suggestions and counts above are only shown to you.</p>
+        </div>
+    );
+}
+
+export default function OwnerBookings() {
+    const api = useApi('/owner-bookings');
+    const now = useNow(30_000);
+    const [homes, setHomes] = useState(null);
+    const [scores, setScores] = useState({});
+    const [bookings, setBookings] = useState({});
+    const [selected, setSelected] = useState(null);
+    const [error, setError] = useState('');
+    const [tick, setTick] = useState(0);
+
+    useEffect(() => {
+        let live = true;
+        (async () => {
+            try {
+                const me = JSON.parse(localStorage.getItem('user') || '{}');
+                const [list, mine] = await Promise.all([api(`/listings/host/${me.id || me._id}`), api('/scores/host/mine').catch(() => [])]);
+                const per = await Promise.all(list.map((l) => api(`/bookings/listing/${l._id}`).catch(() => [])));
+                if (!live) return;
+                setHomes(list);
+                setScores(Object.fromEntries(mine.map((m) => [String(m.listing), m.score])));
+                setBookings(Object.fromEntries(list.map((l, i) => [l._id, per[i]])));
+                setSelected((s) => s || list[0]?._id || null);
+            } catch (e) { if (live) setError(e.message); }
+        })();
+        return () => { live = false; };
+    }, [api, tick]);
+
+    const all = useMemo(() => Object.values(bookings).flat(), [bookings]);
+    const stats = useMemo(() => {
+        const yearStart = new Date(new Date(now).getFullYear(), 0, 1);
+        const confirmed = all.filter((b) => b.status === 'confirmed');
+        const upcoming = confirmed.filter((b) => new Date(b.endDate) > now);
+        const in30 = confirmed.reduce((s, b) => {
+            const a = Math.max(new Date(b.startDate), now), z = Math.min(new Date(b.endDate), now + 30 * DAY);
+            return s + Math.max(0, Math.round((z - a) / DAY));
+        }, 0);
+        const paid = confirmed.filter((b) => new Date(b.startDate) >= yearStart).reduce((s, b) => s + (b.price || 0), 0);
+        const scored = Object.values(scores).filter((x) => x && !x.provisional);
+        const avg = scored.length ? Math.round(scored.reduce((s, x) => s + x.score, 0) / scored.length) : null;
+        return { upcoming: upcoming.length, in30, paid, avg, scored: scored.length };
+    }, [all, scores, now]);
+
+    if (error) {
+        return <main className="container-page pb-24 pt-28"><h1 className="font-display text-3xl">Hosting</h1><p role="alert" className="mt-3 text-ink-soft">{error}</p></main>;
+    }
+    if (!homes) {
+        return (
+            <main className="container-page pb-24 pt-28" aria-busy="true">
+                <div className="h-10 w-48 animate-pulse rounded bg-sand-100" />
+                <div className="mt-8 h-24 animate-pulse rounded-xl bg-sand-100" />
+            </main>
+        );
+    }
+    if (!homes.length) {
+        return (
+            <main className="container-page pb-24 pt-28">
+                <h1 className="font-display text-[2.4rem] font-medium">Hosting</h1>
+                <div className="mt-8 max-w-xl rounded-xl border border-ink/10 bg-white p-6">
+                    <p className="font-display text-[1.3rem]">You haven’t listed a home yet</p>
+                    <p className="mt-2 text-ink-soft">Listing takes one page. You’ll see a preview of what guests see, and the promises they’ll check after their stay.</p>
+                    <Link to="/createListing" className="btn-primary mt-5 inline-flex">List your home</Link>
+                </div>
+            </main>
+        );
+    }
+
+    const home = homes.find((h) => h._id === selected) || homes[0];
+    const list = bookings[home._id] || [];
+    const by = (f) => list.filter(f).sort((a, b) => new Date(a.startDate) - new Date(b.startDate));
+    const holds = by((b) => b.status === 'pending' && (!b.holdExpiresAt || new Date(b.holdExpiresAt) > now));
+    const upcoming = by((b) => b.status === 'confirmed' && new Date(b.endDate) > now);
+    const past = by((b) => b.status === 'confirmed' && new Date(b.endDate) <= now).reverse();
+    const cancelled = by((b) => b.status === 'cancelled').reverse();
+    const refresh = () => setTick((t) => t + 1);
+
+    return (
+        <>
+            <Seo title="Hosting" />
+            <main className="pb-24 pt-24 sm:pt-28">
+                <div className="container-page">
+                    <header className="flex flex-wrap items-end justify-between gap-4">
+                        <div>
+                            <p className="eyebrow text-ink-muted">Your homes</p>
+                            <h1 className="mt-2 font-display text-[2.2rem] font-medium leading-tight sm:text-[2.6rem]">Hosting</h1>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                            <Link to="/listing" className="btn-secondary">Edit listings</Link>
+                            <Link to="/createListing" className="btn-primary">List another home</Link>
+                        </div>
+                    </header>
+
+                    <dl className="mt-8 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-ink/10 bg-ink/10 lg:grid-cols-4">
+                        {[
+                            ['Upcoming stays', stats.upcoming, 'across all homes'],
+                            ['Nights booked', stats.in30, 'in the next 30 days'],
+                            ['Booked', formatINR(stats.paid), 'paid by guests since 1 Jan'],
+                            ['Fidelity', stats.avg ?? '—', stats.scored ? `average of ${stats.scored} scored home${stats.scored > 1 ? 's' : ''}` : 'no guest scores yet'],
+                        ].map(([k, v, sub]) => (
+                            <div key={k} className="bg-white p-4 sm:p-5">
+                                <dt className="text-[13px] text-ink-muted">{k}</dt>
+                                <dd className="mt-1 font-display text-[1.6rem] font-medium leading-none num">{v}</dd>
+                                <dd className="mt-1.5 text-[13px] text-ink-muted">{sub}</dd>
+                            </div>
+                        ))}
+                    </dl>
+
+                    {homes.length > 1 && (
+                        <div className="-mx-4 mt-8 flex gap-3 overflow-x-auto px-4 pb-1 [scrollbar-width:none] sm:mx-0 sm:px-0" role="tablist" aria-label="Your homes">
+                            {homes.map((h) => {
+                                const active = h._id === home._id;
+                                const waiting = (bookings[h._id] || []).filter((b) => b.status === 'confirmed' && new Date(b.endDate) > now).length;
+                                return (
+                                    <button key={h._id} type="button" role="tab" aria-selected={active} onClick={() => setSelected(h._id)}
+                                        className={`flex w-[260px] shrink-0 items-center gap-3 rounded-xl border bg-white p-2.5 text-left transition ${active ? 'border-ink shadow-[0_0_0_1px_rgb(21,33,27)]' : 'border-ink/10 hover:border-ink/30'}`}>
+                                        <span className="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-sand-100"><Photo listing={h} /></span>
+                                        <span className="min-w-0 flex-1">
+                                            <span className="block truncate text-sm font-medium text-ink">{h.title}</span>
+                                            <span className="block truncate text-[13px] text-ink-muted">{place(h)}</span>
+                                            <span className="block text-[13px] text-forest-700">{waiting ? `${waiting} upcoming` : 'Nothing upcoming'}</span>
+                                        </span>
+                                        {scores[h._id] && <FidelityBadge fidelity={scores[h._id]} size={34} />}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    )}
+
+                    <div className="mt-10 grid items-start gap-10 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-12">
+                        <div className="min-w-0">
+                            <div className="flex flex-wrap items-baseline justify-between gap-3">
+                                <div className="min-w-0">
+                                    <h2 className="font-display text-[1.6rem] font-medium leading-tight">{home.title}</h2>
+                                    <p className="mt-1 text-sm text-ink-muted">{place(home)} · {formatINR(home.price)} a night</p>
+                                </div>
+                                <Link to={`/listing/${home._id}`} className="inline-flex items-center gap-1.5 text-sm font-medium text-forest-800 hover:underline">See it as a guest <FiArrowRight size={14} /></Link>
+                            </div>
+
+                            <div className="mt-6 space-y-6">
+                                {!holds.length && !upcoming.length && (
+                                    <p className="rounded-lg border border-ink/10 bg-white px-4 py-3 text-sm text-ink-soft">No upcoming guests for this home. Bookings appear here as soon as a guest pays, and you get an email too.</p>
+                                )}
+                                <Group title="Guests paying now" items={holds}>{holds.map((b) => <BookingRow key={b._id} b={b} api={api} onChange={refresh} now={now} kind="hold" />)}</Group>
+                                <Group title="Upcoming" items={upcoming}>{upcoming.map((b) => <BookingRow key={b._id} b={b} api={api} onChange={refresh} now={now} kind="upcoming" />)}</Group>
+                                <Group title="Past stays" items={past} collapsed={past.length > 4}>{past.map((b) => <BookingRow key={b._id} b={b} api={api} onChange={refresh} now={now} kind="past" />)}</Group>
+                                <Group title="Cancelled" items={cancelled} collapsed>{cancelled.map((b) => <BookingRow key={b._id} b={b} api={api} onChange={refresh} now={now} kind="cancelled" />)}</Group>
+                            </div>
+                        </div>
+
+                        <aside className="space-y-4 lg:sticky lg:top-24">
+                            <ScorePanel score={scores[home._id]} />
+                            <p className="px-1 text-[13px] leading-relaxed text-ink-muted">Bookings are confirmed by the guest’s payment, so there is nothing to approve. You can decline a hold, or cancel a stay with a full refund to the guest.</p>
+                        </aside>
+                    </div>
+                </div>
+            </main>
+        </>
+    );
+}

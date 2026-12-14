@@ -1,24 +1,23 @@
-import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import { FaStar, FaMapMarkerAlt, FaCalendarAlt, FaCheck, FaUser, FaChild, FaArrowLeft, FaDoorOpen, FaBed, FaBath, FaRulerCombined, FaEnvelope, FaHome, FaComments, FaLeaf, FaWater, FaTrashAlt, FaSolarPanel, FaRecycle } from 'react-icons/fa';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { FiStar, FiX, FiChevronLeft, FiChevronRight, FiGrid } from 'react-icons/fi';
 import { DateRange } from 'react-date-range';
 import 'react-date-range/dist/styles.css';
 import 'react-date-range/dist/theme/default.css';
-import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
+import L from 'leaflet';
 import CoLivingPanel from './components/CoLivingPanel';
 import { RadarJoin } from './components/StayRadar';
-import TagDisplay from './components/TagDisplay';
-import TagCount from './components/TagCount';
 import ReviewsModal from './components/ReviewsModal';
 import AddReviewForm from './components/AddReviewForm';
-import { API_URL, SITE_URL } from './config';
 import StayInsights from './components/StayInsights';
+import FidelityScore from './components/FidelityScore';
 import AskReviews from './components/AskReviews';
 import Seo from './components/Seo';
+import { API_URL, SITE_URL } from './config';
+import { coordsOf, CITY_COORDS } from './utils/geo';
 
-// Fix for default markers in React Leaflet
-import L from 'leaflet';
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
     iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png',
@@ -26,714 +25,414 @@ L.Icon.Default.mergeOptions({
     shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
 });
 
-// Helper to get coordinates from location string
-const getCoordinatesFromLocation = (location) => {
-    // Simple geocoding for common Indian cities (in a real app, use a proper geocoding service)
-    const locationMap = {
-        'mumbai': [19.0760, 72.8777],
-        'delhi': [28.6139, 77.2090],
-        'bangalore': [12.9716, 77.5946],
-        'chennai': [13.0827, 80.2707],
-        'hyderabad': [17.3850, 78.4867],
-        'pune': [18.5204, 73.8567],
-        'kolkata': [22.5726, 88.3639],
-        'ahmedabad': [23.0225, 72.5714],
-        'jaipur': [26.9124, 75.7873],
-        'surat': [21.1702, 72.8311],
-    };
-
-    const locationLower = location.toLowerCase();
-    for (const [city, coords] of Object.entries(locationMap)) {
-        if (locationLower.includes(city)) {
-            return coords;
-        }
-    }
-
-    // Default to Mumbai if location not found
-    return [19.0760, 72.8777];
+const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
+const iso = (d) => {
+    const x = new Date(d);
+    return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
 };
+const short = (d) => new Date(d).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+const nightsBetween = (a, b) => Math.max(0, Math.round((new Date(iso(b)) - new Date(iso(a))) / 86_400_000));
 
-// --- Enhanced BookingBar with popover date range picker ---
-const BookingBar = ({ rooms, setRooms }) => {
-    const today = new Date();
-    const tomorrow = new Date();
-    tomorrow.setDate(today.getDate() + 1);
-
-    // Track which room's date picker is open
-    const [openPickerIdx, setOpenPickerIdx] = useState(null);
-
-    const handleRoomChange = (idx, field, value) => {
-        setRooms(rooms =>
-            rooms.map((room, i) =>
-                i === idx ? { ...room, [field]: value } : room
-            )
+function Gallery({ images = [], title, onOpen }) {
+    if (!images.length) return <div className="h-[min(56vh,460px)] w-full rounded-lg bg-sand-100" />;
+    if (images.length < 3) {
+        return (
+            <button type="button" onClick={() => onOpen(0)} className="block w-full overflow-hidden rounded-lg">
+                <img src={images[0]} alt={title} className="h-[min(56vh,460px)] w-full object-cover" />
+            </button>
         );
-    };
-
-    const handleDateRangeChange = (idx, ranges) => {
-        const { startDate, endDate } = ranges.selection;
-        handleRoomChange(idx, 'startDate', startDate);
-        handleRoomChange(idx, 'endDate', endDate);
-    };
-
-    // Helper to check if a date is selectable (not before today)
-    const isDateDisabled = (date, startDate) => {
-        if (date < today.setHours(0, 0, 0, 0)) return true;
-        return false;
-    };
-
-    // Format date as "7 Apr"
-    const formatShortDate = d => d ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
-
+    }
     return (
-        <div className="w-full bg-white rounded-xl border border-indigo-200 flex flex-col gap-4 px-4 py-3 mb-8 shadow-sm">
-            {rooms.map((room, idx) => (
-                <div key={idx} className="flex flex-col md:flex-row md:items-center gap-4 w-full relative">
-                    <div className="flex items-center gap-2">
-                        <span className="font-semibold mr-2">Select room for</span>
-                        <select
-                            className="bg-transparent outline-none font-medium"
-                            value={room.adults}
-                            onChange={e => handleRoomChange(idx, 'adults', Number(e.target.value))}
-                        >
-                            {[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>{n} Adults</option>)}
-                        </select>
-                        <select
-                            className="bg-transparent outline-none font-medium"
-                            value={room.children}
-                            onChange={e => handleRoomChange(idx, 'children', Number(e.target.value))}
-                        >
-                            {[0, 1, 2, 3, 4, 5].map(n => <option key={n} value={n}>{n} Children</option>)}
-                        </select>
-                        {/* Date Range Button */}
-                        <button
-                            type="button"
-                            className="ml-2 px-3 py-1 border rounded bg-gray-50 hover:bg-gray-100 font-medium text-indigo-700"
-                            onClick={() => setOpenPickerIdx(openPickerIdx === idx ? null : idx)}
-                        >
-                            {formatShortDate(room.startDate ? new Date(room.startDate) : today)}
-                            {' '}
-                            <span className="mx-1">{'>'}</span>
-                            {' '}
-                            {formatShortDate(room.endDate ? new Date(room.endDate) : tomorrow)}
-                        </button>
-                        {rooms.length > 1 && (
-                            <button
-                                className="ml-2 text-gray-400 hover:text-red-500"
-                                onClick={() => setRooms(rooms => rooms.length > 1 ? rooms.filter((_, i) => i !== idx) : rooms)}
-                                type="button"
-                            >
-                                ×
-                            </button>
-                        )}
-                    </div>
-                    {/* Date Range Popover */}
-                    {openPickerIdx === idx && (
-                        <div className="absolute left-0 md:left-auto md:right-0 bg-white border rounded-xl shadow-lg p-2 z-20" style={{ top: '60px' }}>
-                            <DateRange
-                                ranges={[{
-                                    startDate: room.startDate ? new Date(room.startDate) : today,
-                                    endDate: room.endDate ? new Date(room.endDate) : tomorrow,
-                                    key: 'selection'
-                                }]}
-                                minDate={today}
-                                onChange={ranges => {
-                                    handleDateRangeChange(idx, ranges);
-                                }}
-                                rangeColors={["#4f46e5"]}
-                                showDateDisplay={false}
-                                moveRangeOnFirstSelection={false}
-                            />
-                            <button
-                                className="block mx-auto mt-2 px-4 py-1 bg-indigo-600 text-white rounded hover:bg-indigo-700"
-                                onClick={() => setOpenPickerIdx(null)}
-                                type="button"
-                            >
-                                Done
-                            </button>
-                        </div>
-                    )}
-                </div>
+        <div className="relative grid h-[min(56vh,460px)] grid-cols-4 grid-rows-2 gap-2 overflow-hidden rounded-lg">
+            {images.slice(0, 5).map((src, i) => (
+                <button
+                    key={src + i}
+                    type="button"
+                    onClick={() => onOpen(i)}
+                    className={`group relative overflow-hidden ${i === 0 ? 'col-span-4 row-span-2 sm:col-span-2' : 'hidden sm:block'} ${images.length < 5 && i === 2 ? 'sm:row-span-1' : ''}`}
+                >
+                    <img src={src} alt={i === 0 ? title : ''} className="h-full w-full object-cover transition duration-300 group-hover:brightness-95" loading={i === 0 ? 'eager' : 'lazy'} />
+                </button>
             ))}
-            <button
-                className="mt-2 ml-auto text-indigo-600 hover:underline text-sm"
-                type="button"
-                onClick={() =>
-                    setRooms(rooms => [
-                        ...rooms,
-                        { adults: 1, children: 0, startDate: today, endDate: tomorrow }
-                    ])
-                }
-            >
-                + Add Room
+            <button type="button" onClick={() => onOpen(0)} className="absolute bottom-4 right-4 inline-flex items-center gap-2 rounded-md border border-ink/20 bg-white px-3 py-1.5 text-sm font-medium text-ink">
+                <FiGrid size={14} /> All photos
             </button>
         </div>
     );
-};
-// --- End BookingBar ---
+}
+
+function Lightbox({ images, index, onClose, onIndex }) {
+    useEffect(() => {
+        const onKey = (e) => {
+            if (e.key === 'Escape') onClose();
+            if (e.key === 'ArrowRight') onIndex((index + 1) % images.length);
+            if (e.key === 'ArrowLeft') onIndex((index - 1 + images.length) % images.length);
+        };
+        document.addEventListener('keydown', onKey);
+        document.body.style.overflow = 'hidden';
+        return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = ''; };
+    }, [index, images.length, onClose, onIndex]);
+    return (
+        <div className="fixed inset-0 z-[2000] flex flex-col bg-ink" role="dialog" aria-modal="true" aria-label="Photos">
+            <div className="flex items-center justify-between px-5 py-4 text-sm text-white/80">
+                <span className="num">{index + 1} / {images.length}</span>
+                <button type="button" onClick={onClose} className="grid h-9 w-9 place-items-center text-white" aria-label="Close"><FiX size={20} /></button>
+            </div>
+            <div className="relative flex flex-1 items-center justify-center px-14 pb-10">
+                <img src={images[index]} alt="" className="max-h-full max-w-full object-contain" />
+                <button type="button" onClick={() => onIndex((index - 1 + images.length) % images.length)} className="absolute left-3 grid h-10 w-10 place-items-center text-white/80 hover:text-white" aria-label="Previous"><FiChevronLeft size={26} /></button>
+                <button type="button" onClick={() => onIndex((index + 1) % images.length)} className="absolute right-3 grid h-10 w-10 place-items-center text-white/80 hover:text-white" aria-label="Next"><FiChevronRight size={26} /></button>
+            </div>
+        </div>
+    );
+}
+
+/** Sticky reservation panel: dates, guests, live availability, price, then Reserve or the waitlist. */
+function BookingPanel({ property, stay, setStay, reviewStats, onBooked }) {
+    const navigate = useNavigate();
+    const [pickerOpen, setPickerOpen] = useState(false);
+    const [avail, setAvail] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const pickerRef = useRef(null);
+    const nights = nightsBetween(stay.start, stay.end);
+    const maxGuests = Math.max(2, (property.beds || 1) * 2);
+
+    useEffect(() => {
+        if (!nights) return undefined;
+        let live = true;
+        setAvail(null);
+        fetch(`${API_URL}/bookings/availability/${property._id}?start=${iso(stay.start)}&end=${iso(stay.end)}`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => live && setAvail(d))
+            .catch(() => {});
+        return () => { live = false; };
+    }, [property._id, stay.start, stay.end, nights]);
+
+    useEffect(() => {
+        if (!pickerOpen) return undefined;
+        const onDown = (e) => { if (pickerRef.current && !pickerRef.current.contains(e.target)) setPickerOpen(false); };
+        document.addEventListener('mousedown', onDown);
+        return () => document.removeEventListener('mousedown', onDown);
+    }, [pickerOpen]);
+
+    const taken = avail && !avail.entireAvailable;
+    const total = avail?.quotes?.entire?.total ?? nights * property.price;
+
+    const reserve = async () => {
+        setError('');
+        const token = localStorage.getItem('token');
+        if (!token) return navigate('/login', { state: { from: `/listing/${property._id}` } });
+        setBusy(true);
+        try {
+            const res = await fetch(`${API_URL}/bookings`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({ listing: property._id, startDate: iso(stay.start), endDate: iso(stay.end), guests: stay.guests }),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                if (data.code === 'unavailable') setAvail((a) => ({ ...(a || {}), entireAvailable: false }));
+                throw new Error(data.error || data.errors?.[0]?.msg || 'Could not reserve these dates');
+            }
+            onBooked?.();
+            navigate(`/checkout/${data.booking._id}`);
+        } catch (e) {
+            setError(e.message);
+            setBusy(false);
+        }
+    };
+
+    return (
+        <div className="rounded-xl border border-ink/10 bg-white p-6 shadow-lift">
+            <div className="flex items-baseline justify-between">
+                <p><span className="font-display text-[1.75rem] font-medium num">{inr(property.price)}</span> <span className="text-ink-muted">night</span></p>
+                {reviewStats?.totalReviews > 0 && (
+                    <p className="flex items-center gap-1 text-sm text-ink-soft"><FiStar size={13} className="fill-ink text-ink" /> {Number(reviewStats.averageRating).toFixed(1)}</p>
+                )}
+            </div>
+
+            <div className="relative mt-5" ref={pickerRef}>
+                <div className="grid grid-cols-2 rounded-lg border border-ink/20">
+                    <button type="button" onClick={() => setPickerOpen((o) => !o)} className="border-r border-ink/20 px-3 py-2.5 text-left">
+                        <span className="block text-[10px] font-semibold uppercase tracking-wider text-ink">Check-in</span>
+                        <span className="text-sm text-ink-soft">{short(stay.start)}</span>
+                    </button>
+                    <button type="button" onClick={() => setPickerOpen((o) => !o)} className="px-3 py-2.5 text-left">
+                        <span className="block text-[10px] font-semibold uppercase tracking-wider text-ink">Checkout</span>
+                        <span className="text-sm text-ink-soft">{short(stay.end)}</span>
+                    </button>
+                    <label className="col-span-2 border-t border-ink/20 px-3 py-2.5">
+                        <span className="block text-[10px] font-semibold uppercase tracking-wider text-ink">Guests</span>
+                        <select value={stay.guests} onChange={(e) => setStay((s) => ({ ...s, guests: Number(e.target.value) }))} className="w-full bg-transparent text-sm text-ink-soft outline-none">
+                            {Array.from({ length: maxGuests }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n} guest{n > 1 ? 's' : ''}</option>)}
+                        </select>
+                    </label>
+                </div>
+                {pickerOpen && (
+                    <div className="absolute right-0 top-full z-30 mt-2 rounded-lg border border-ink/10 bg-white p-2 shadow-lift">
+                        <DateRange
+                            ranges={[{ startDate: stay.start, endDate: stay.end, key: 'selection' }]}
+                            minDate={new Date()}
+                            onChange={({ selection }) => setStay((s) => ({ ...s, start: selection.startDate, end: selection.endDate }))}
+                            rangeColors={['#1B3B2D']}
+                            showDateDisplay={false}
+                            moveRangeOnFirstSelection={false}
+                        />
+                        <div className="flex justify-end border-t border-ink/10 px-2 pt-2">
+                            <button type="button" onClick={() => setPickerOpen(false)} className="btn-ghost py-1.5">Done</button>
+                        </div>
+                    </div>
+                )}
+            </div>
+
+            {!nights ? (
+                <p className="mt-5 text-sm text-ink-soft">Choose a checkout date to see the price.</p>
+            ) : taken ? (
+                <div className="mt-5">
+                    <p className="text-sm font-medium text-ink">Booked for these dates.</p>
+                    {avail?.coLiving && avail.roomsFree > 0 && (
+                        <p className="mt-1 text-sm text-ink-soft">
+                            {avail.roomsFree} of {avail.totalRooms} rooms are still free. <a href="#coliving" className="link">Book a room instead</a>
+                        </p>
+                    )}
+                    <RadarJoin listing={property} startDate={stay.start} endDate={stay.end} className="mt-4 border-t border-ink/10 pt-4" />
+                </div>
+            ) : (
+                <>
+                    <button type="button" onClick={reserve} disabled={busy || !avail} className="btn-primary btn-lg mt-5 w-full">
+                        {busy ? 'Reserving…' : 'Reserve'}
+                    </button>
+                    <p className="mt-2 text-center text-[13px] text-ink-muted">You won’t be charged until checkout.</p>
+                    <dl className="mt-5 space-y-2 text-[15px]">
+                        <div className="flex justify-between text-ink-soft"><dt>{inr(property.price)} × {nights} night{nights > 1 ? 's' : ''}</dt><dd className="num">{inr(total)}</dd></div>
+                        <div className="flex justify-between border-t border-ink/10 pt-3 font-semibold text-ink"><dt>Total</dt><dd className="num">{inr(total)}</dd></div>
+                    </dl>
+                </>
+            )}
+            {error && <p className="mt-3 text-sm text-red-700" role="alert">{error}</p>}
+        </div>
+    );
+}
 
 const PropertyDetails = () => {
     const { id } = useParams();
-    const navigate = useNavigate();
-
-    // Track rooms as an array
-    const today = new Date();
-    const tomorrow = new Date();
-    tomorrow.setDate(today.getDate() + 1);
-
-    const [rooms, setRooms] = useState([
-        { adults: 1, children: 0, startDate: today, endDate: tomorrow }
-    ]);
     const [property, setProperty] = useState(null);
     const [hostProperties, setHostProperties] = useState([]);
     const [userBookings, setUserBookings] = useState([]);
     const [error, setError] = useState('');
-    const [bookingError, setBookingError] = useState(null); // { message, code }
-    const [showReviewsModal, setShowReviewsModal] = useState(false);
     const [reviewStats, setReviewStats] = useState(null);
+    const [showReviews, setShowReviews] = useState(false);
+    const [photo, setPhoto] = useState(null);
+    const [stay, setStay] = useState(() => {
+        const start = new Date(); start.setHours(0, 0, 0, 0);
+        const end = new Date(start); end.setDate(end.getDate() + 1);
+        return { start, end, guests: 1 };
+    });
 
     useEffect(() => {
-        const fetchProperty = async () => {
+        let live = true;
+        setProperty(null);
+        (async () => {
             try {
                 const res = await fetch(`${API_URL}/listings/${id}`);
                 const data = await res.json();
-                if (!res.ok) throw new Error(data.error || 'Failed to fetch property');
-
-                // Sustainability data now comes from guest reviews via <StayInsights />
-                // (previously random scores were generated client-side on every load).
-                setProperty(data.listing || data);
-
-                // Fetch other properties by the same host
-                if ((data.listing || data).owner?._id) {
-                    const hostRes = await fetch(`${API_URL}/listings/host/${(data.listing || data).owner._id}?excludePropertyId=${id}`);
-                    const hostData = await hostRes.json();
-                    if (hostRes.ok) {
-                        setHostProperties(hostData);
-                    }
+                if (!res.ok) throw new Error(data.error || 'This stay could not be loaded');
+                const listing = data.listing || data;
+                if (!live) return;
+                setProperty(listing);
+                if (listing.owner?._id) {
+                    const h = await fetch(`${API_URL}/listings/host/${listing.owner._id}?excludePropertyId=${id}`);
+                    if (h.ok && live) setHostProperties(await h.json());
                 }
             } catch (err) {
-                setError(err.message);
+                if (live) setError(err.message);
             }
-        };
-
-        const fetchUserBookings = async () => {
-            try {
-                const token = localStorage.getItem('token');
-                if (!token) return;
-
-                const res = await fetch(`${API_URL}/bookings`, {
-                    headers: {
-                        'Authorization': `Bearer ${token}`
-                    }
-                });
-
-                if (res.ok) {
-                    const data = await res.json();
-                    // Filter bookings for this specific property
-                    const propertyBookings = data.filter(booking => booking.listing?._id === id);
-                    setUserBookings(propertyBookings);
-                }
-            } catch (err) {
-                console.error('Error fetching user bookings:', err);
-            }
-        };
-
-        const fetchReviewStats = async () => {
-            try {
-                const res = await fetch(`${API_URL}/reviews/listing/${id}?limit=1`);
-                if (res.ok) {
-                    const data = await res.json();
-                    setReviewStats(data.stats);
-                }
-            } catch (err) {
-                console.error('Error fetching review stats:', err);
-            }
-        };
-
-        fetchProperty();
-        fetchUserBookings();
-        fetchReviewStats();
+        })();
+        fetch(`${API_URL}/reviews/listing/${id}?limit=1`).then((r) => (r.ok ? r.json() : null)).then((d) => live && d && setReviewStats(d.stats)).catch(() => {});
+        const token = localStorage.getItem('token');
+        if (token) {
+            fetch(`${API_URL}/bookings`, { headers: { Authorization: `Bearer ${token}` } })
+                .then((r) => (r.ok ? r.json() : []))
+                .then((list) => live && setUserBookings((Array.isArray(list) ? list : []).filter((b) => b.listing?._id === id)))
+                .catch(() => {});
+        }
+        return () => { live = false; };
     }, [id]);
 
-    // Calculate total nights and guests
-    const calculateNights = (room) => {
-        if (!room.startDate || !room.endDate) return 0;
-        const start = new Date(room.startDate);
-        const end = new Date(room.endDate);
-        const diff = Math.ceil((end - start) / (1000 * 60 * 60 * 24));
-        return diff > 0 ? diff : 0;
-    };
-    const totalGuests = rooms.reduce((sum, r) => sum + r.adults + r.children, 0);
-    const totalNights = rooms.reduce((sum, r) => sum + calculateNights(r), 0);
-    const totalAmount = rooms.reduce(
-        (sum, r) => sum + calculateNights(r) * (property?.price || 0),
-        0
-    );
-
-    const handleBooking = async (e) => {
-        e.preventDefault();
-        setBookingError(null);
-        // Check for missing dates
-        if (rooms.some(r => {
-            const start = r.startDate ? new Date(r.startDate) : null;
-            const end = r.endDate ? new Date(r.endDate) : null;
-            return (
-                !start ||
-                !end ||
-                isNaN(start.getTime()) ||
-                isNaN(end.getTime()) ||
-                calculateNights(r) <= 0
-            );
-        })) {
-            setBookingError({ message: 'Please select valid dates for all rooms.' });
-            return;
-        }
-
-        const token = localStorage.getItem('token');
-        if (!token) {
-            navigate('/login', { state: { from: `/listing/${id}` } });
-            return;
-        }
-        try {
-            // All rooms in this checkout are held together and paid in one server-priced order
-            const checkoutGroup = (crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`).toString();
-            const bookings = await Promise.all(rooms.map(async (room) => {
-                const bookingRes = await fetch(`${API_URL}/bookings`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                    body: JSON.stringify({
-                        listing: property._id,
-                        startDate: new Date(room.startDate).toISOString(),
-                        endDate: new Date(room.endDate).toISOString(),
-                        guests: room.adults + room.children,
-                        checkoutGroup,
-                    }),
-                });
-                const booking = await bookingRes.json();
-                if (!bookingRes.ok) throw Object.assign(new Error(booking.error || booking.errors?.[0]?.msg || 'Failed to create booking'), { code: booking.code });
-                return booking;
-            }));
-            navigate(`/checkout/${bookings[0].booking._id}`);
-        } catch (err) {
-            setBookingError({ message: err.message, code: err.code });
-        }
-    };
-
+    const coords = useMemo(() => (property && coordsOf(property)) || CITY_COORDS.mumbai, [property]);
 
     if (error) {
         return (
-            <div className="max-w-4xl mx-auto mt-20 bg-white rounded-xl shadow p-8">
-                <button onClick={() => navigate('/bookings')}>Back to Bookings</button>
-                <div className="text-red-500">{error}</div>
-            </div>
+            <main className="container-page max-w-3xl pb-24 pt-28">
+                <h1 className="page-title">We couldn’t open this stay</h1>
+                <p className="page-lede">{error}</p>
+                <Link to="/bookings" className="btn-secondary mt-6">Back to stays</Link>
+            </main>
         );
     }
 
     if (!property) {
         return (
-            <div className="max-w-4xl mx-auto mt-20 bg-white rounded-xl shadow p-8">
-                <button onClick={() => navigate('/bookings')}>Back to Bookings</button>
-                <div>Loading...</div>
-            </div>
+            <main className="container-page pb-24 pt-24" aria-busy="true">
+                <div className="skeleton h-9 w-2/3 max-w-xl" />
+                <div className="skeleton mt-3 h-4 w-60" />
+                <div className="skeleton mt-6 h-[min(56vh,460px)] w-full" />
+            </main>
         );
     }
+
+    const images = property.images || [];
+    const host = property.owner || {};
+    const place = [property.area, property.city].filter(Boolean).join(', ') || property.location;
+    const facts = [
+        `${property.beds || 1} bedroom${(property.beds || 1) > 1 ? 's' : ''}`,
+        `${property.baths || 1} bath${(property.baths || 1) > 1 ? 's' : ''}`,
+        property.area_size,
+    ].filter(Boolean);
 
     return (
         <>
             <Seo
                 title={`${property.title}${property.city ? ` in ${property.city}` : ''}`}
                 description={`${property.title}: ${property.beds ?? 1}-bedroom stay in ${property.location}. ₹${Number(property.price).toLocaleString('en-IN')}/night. ${(property.description || '').slice(0, 110)}`}
-                image={property.images?.[0]?.startsWith('http') ? property.images[0] : `${SITE_URL}${property.images?.[0] || '/listing1.png'}`}
+                image={images[0]?.startsWith('http') ? images[0] : `${SITE_URL}${images[0] || '/listing1.png'}`}
                 type="product"
                 jsonLd={{
                     '@context': 'https://schema.org',
                     '@type': 'VacationRental',
                     name: property.title,
                     description: property.description,
-                    image: property.images,
-                    address: {
-                        '@type': 'PostalAddress',
-                        streetAddress: property.location,
-                        addressLocality: property.city,
-                        addressRegion: property.state,
-                        postalCode: property.pincode,
-                        addressCountry: 'IN',
-                    },
+                    image: images,
+                    address: { '@type': 'PostalAddress', streetAddress: property.location, addressLocality: property.city, addressRegion: property.state, postalCode: property.pincode, addressCountry: 'IN' },
                     containsPlace: { '@type': 'Accommodation', numberOfBedrooms: property.beds, numberOfBathroomsTotal: property.baths },
-                    ...(reviewStats?.totalReviews
-                        ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: Number(reviewStats.averageRating).toFixed(1), reviewCount: reviewStats.totalReviews } }
-                        : {}),
+                    ...(reviewStats?.totalReviews ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: Number(reviewStats.averageRating).toFixed(1), reviewCount: reviewStats.totalReviews } } : {}),
                     offers: { '@type': 'Offer', price: property.price, priceCurrency: 'INR', unitText: 'night' },
                 }}
             />
-            <div className="max-w-7xl mx-auto mt-24 px-4 flex flex-col lg:flex-row justify-between gap-8 roboto-slab">
-                <div className="flex-1">
-                    {/* Booking Bar */}
-                    <BookingBar rooms={rooms} setRooms={setRooms} />
-                    {/* Image with Plot Name on Top */}
-                    <div className="relative h-80 w-full mb-6">
-                        {property.images?.length > 0 ? (
-                            <div className="flex h-80 overflow-x-auto space-x-2 scroll-smooth scrollbar-hide">
-                                {property.images.map((img, idx) => (
-                                    <img
-                                        key={idx}
-                                        src={img}
-                                        alt={`${property.title}-${idx}`}
-                                        className="h-80 w-full object-cover rounded-xl"
-                                    />
-                                ))}
+
+            <main className="container-page pb-24 pt-24">
+                <nav className="text-[13px] text-ink-muted" aria-label="Breadcrumb">
+                    <Link to="/bookings" className="hover:text-ink">Stays</Link>
+                    {property.city && <> <span className="mx-1.5">/</span><Link to={`/bookings?city=${encodeURIComponent(property.city)}`} className="hover:text-ink">{property.city}</Link></>}
+                </nav>
+                <h1 className="mt-2 font-display text-[2rem] font-medium leading-tight sm:text-[2.5rem]">{property.title}</h1>
+                <p className="mt-2 flex flex-wrap items-center gap-x-2 text-[15px] text-ink-soft">
+                    {reviewStats?.totalReviews > 0 && (
+                        <>
+                            <span className="inline-flex items-center gap-1 text-ink"><FiStar size={14} className="fill-ink" /> {Number(reviewStats.averageRating).toFixed(1)}</span>
+                            <button type="button" onClick={() => setShowReviews(true)} className="underline decoration-ink/25 underline-offset-4 hover:decoration-ink">{reviewStats.totalReviews} review{reviewStats.totalReviews > 1 ? 's' : ''}</button>
+                            <span aria-hidden="true">·</span>
+                        </>
+                    )}
+                    <span>{place}</span>
+                </p>
+
+                <div className="mt-6"><Gallery images={images} title={property.title} onOpen={setPhoto} /></div>
+
+                <div className="mt-12 grid gap-14 lg:grid-cols-[minmax(0,1fr)_380px]">
+                    <div className="min-w-0">
+                        <section className="flex items-center justify-between gap-6 border-b border-ink/10 pb-8">
+                            <div>
+                                <h2 className="text-[22px] font-semibold tracking-tight">Entire home hosted by {host.name || 'a local host'}</h2>
+                                <p className="mt-1 text-ink-soft">{facts.join(' · ')}</p>
                             </div>
-                        ) : (
-                            <div className="h-full w-full bg-gray-200 flex items-center justify-center text-gray-500 rounded-xl">
-                                No Image Available
-                            </div>
+                            <span className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-forest-900 text-lg font-medium text-white" aria-hidden="true">{(host.name || 'H')[0].toUpperCase()}</span>
+                        </section>
+
+                        {property.description && (
+                            <section className="border-b border-ink/10 py-8">
+                                <p className="max-w-prose whitespace-pre-line text-[16px] leading-relaxed text-ink">{property.description}</p>
+                            </section>
                         )}
-                        {/* Plot Name Overlay */}
-                        <div className="absolute top-0 left-0 w-full z-10 bg-gradient-to-b from-black/60 to-transparent px-6 py-4 flex items-center">
-                            <h1 className="text-2xl md:text-3xl font-bold text-white drop-shadow">{property.title}</h1>
-                        </div>
-                        {/* Price Tag on Image (right end, parallel to facilities) */}
-                        <div className="absolute top-6 right-6 z-20 flex items-center">
-                            <span className="bg-green-700 text-white px-4 py-2 rounded-full text-lg font-bold shadow-lg flex items-center gap-1">
-                                <svg className="w-5 h-5 text-white inline-block mr-1" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 8c-1.657 0-3 1.343-3 3s1.343 3 3 3 3-1.343 3-3-1.343-3-3-3zm0 0V4m0 8v8" />
-                                </svg>
-                                ₹{property.price}
-                                <span className="text-base font-normal text-gray-200 ml-1">/ night</span>
-                            </span>
-                        </div>
-                    </div>
-                    {/* Facilities and Price Section */}
-                    <div className="mb-6 flex flex-col md:flex-row md:items-center md:gap-8">
-                        {/* Facilities */}
-                        <div>
-                            <div className="flex items-center gap-3 mb-3">
-                                <h2 className="text-xl font-bold">Facilities</h2>
-                                {property.tags && property.tags.length > 0 && (
-                                    <TagCount count={property.tags.length} />
-                                )}
+
+                        {property.tags?.length > 0 && (
+                            <section className="border-b border-ink/10 py-8">
+                                <h2 className="h-section">What this place is like</h2>
+                                <ul className="mt-4 grid grid-cols-2 gap-x-8 gap-y-2.5 text-[15px] text-ink-soft sm:grid-cols-3">
+                                    {property.tags.map((t) => <li key={t} className="capitalize">{t}</li>)}
+                                </ul>
+                            </section>
+                        )}
+
+                        {property.coLiving?.enabled && property.beds > 1 && (
+                            <section id="coliving" className="scroll-mt-24 border-b border-ink/10 py-8">
+                                <CoLivingPanel listing={property} startDate={stay.start} endDate={stay.end} />
+                            </section>
+                        )}
+
+                        <section id="fidelity" className="scroll-mt-24 border-b border-ink/10 py-8"><FidelityScore listingId={id} /></section>
+
+                        <section className="border-b border-ink/10 py-8"><StayInsights listingId={id} /></section>
+
+                        <section className="border-b border-ink/10 py-8">
+                            <div className="flex flex-wrap items-baseline justify-between gap-3">
+                                <h2 className="h-section">
+                                    {reviewStats?.totalReviews
+                                        ? <>Guest reviews <span className="font-normal text-ink-muted">· {Number(reviewStats.averageRating).toFixed(1)} from {reviewStats.totalReviews}</span></>
+                                        : 'Guest reviews'}
+                                </h2>
+                                {reviewStats?.totalReviews > 0 && <button type="button" onClick={() => setShowReviews(true)} className="link text-sm">Read all reviews</button>}
                             </div>
-                            {property.tags && property.tags.length > 0 ? (
-                                <div className="bg-white border border-gray-100 rounded-lg p-4">
-                                    <TagDisplay
-                                        tags={property.tags}
-                                        type="feature"
-                                        size="md"
-                                    />
+                            <div className="mt-5"><AskReviews listingId={id} /></div>
+                            <div className="mt-6">
+                                <AddReviewForm listingId={property._id} userBookings={userBookings} onReviewAdded={() => setTimeout(() => window.location.reload(), 1800)} />
+                            </div>
+                        </section>
+
+                        <section className="border-b border-ink/10 py-8">
+                            <h2 className="h-section">Where you’ll be</h2>
+                            <p className="mt-1 text-[15px] text-ink-soft">{property.location}</p>
+                            <div className="map-quiet relative z-0 mt-5 h-80 overflow-hidden rounded-lg border border-ink/10">
+                                <MapContainer center={coords} zoom={14} scrollWheelZoom={false} style={{ height: '100%', width: '100%' }}>
+                                    <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' />
+                                    <Marker position={coords} />
+                                </MapContainer>
+                            </div>
+                            <p className="mt-2 text-[13px] text-ink-muted">The map shows the neighbourhood. The exact address is shared after booking.</p>
+                        </section>
+
+                        <section className="py-8">
+                            <h2 className="h-section">Your host</h2>
+                            <div className="mt-4 flex items-center gap-4">
+                                <span className="grid h-12 w-12 place-items-center rounded-full bg-forest-900 text-lg font-medium text-white">{(host.name || 'H')[0].toUpperCase()}</span>
+                                <div>
+                                    <p className="font-medium">{host.name || 'Local host'}</p>
+                                    <p className="text-sm text-ink-muted">
+                                        Hosting since {new Date(host.createdAt || property.createdAt).getFullYear()} · {hostProperties.length + 1} place{hostProperties.length ? 's' : ''}
+                                    </p>
                                 </div>
-                            ) : (
-                                <div className="flex gap-3 flex-wrap">
-                                    <span className="bg-gray-200 text-gray-800 px-2 py-1 text-xs rounded-full">WiFi Available</span>
-                                    <span className="bg-gray-200 text-gray-800 px-2 py-1 text-xs rounded-full">Clean & Sanitized</span>
-                                    <span className="bg-gray-200 text-gray-800 px-2 py-1 text-xs rounded-full">24/7 Support</span>
-                                    <span className="bg-gray-200 text-gray-800 px-2 py-1 text-xs rounded-full">Secure Booking</span>
+                                {host.email && <a href={`mailto:${host.email}`} className="btn-secondary ml-auto">Message host</a>}
+                            </div>
+                            {hostProperties.length > 0 && (
+                                <div className="mt-8">
+                                    <p className="kicker">More from {host.name?.split(' ')[0] || 'this host'}</p>
+                                    <ul className="mt-3 grid gap-5 sm:grid-cols-3">
+                                        {hostProperties.slice(0, 3).map((h) => (
+                                            <li key={h._id}>
+                                                <Link to={`/listing/${h._id}`} className="group block">
+                                                    {h.images?.[0] && <img src={h.images[0]} alt="" className="aspect-[4/3] w-full rounded-md object-cover transition group-hover:brightness-95" />}
+                                                    <p className="mt-2 truncate text-sm font-medium">{h.title}</p>
+                                                    <p className="text-sm text-ink-muted"><span className="num">{inr(h.price)}</span> night</p>
+                                                </Link>
+                                            </li>
+                                        ))}
+                                    </ul>
                                 </div>
                             )}
-                        </div>
+                        </section>
                     </div>
 
-                    {/* Location & Map Section */}
-                    <div className="mb-6 bg-white border border-gray-200 rounded-xl p-6">
-                        <h2 className="text-2xl font-bold mb-4 flex items-center gap-2">
-                            <span className="text-red-500">📍</span>
-                            Location & Neighborhood
-                        </h2>
-
-                        <div className="mb-4">
-                            <p className="text-gray-700 font-medium">{property.location}</p>
-                            <p className="text-sm text-gray-500 mt-1">
-                                Explore the area and nearby amenities
-                            </p>
+                    <aside className="lg:pt-0">
+                        <div className="lg:sticky lg:top-24">
+                            <BookingPanel property={property} stay={stay} setStay={setStay} reviewStats={reviewStats} />
                         </div>
-
-                        <div className="h-80 rounded-xl overflow-hidden border border-gray-300 shadow-sm">
-                            <MapContainer
-                                center={getCoordinatesFromLocation(property.location)}
-                                zoom={14}
-                                style={{ height: '100%', width: '100%' }}
-                            >
-                                <TileLayer
-                                    url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-                                />
-                                <Marker position={getCoordinatesFromLocation(property.location)}>
-                                    <Popup>
-                                        <div className="text-center p-2">
-                                            <strong className="text-lg">{property.title}</strong>
-                                            <br />
-                                            <span className="text-gray-600">{property.location}</span>
-                                            <br />
-                                            <span className="text-green-600 font-bold text-lg">₹{property.price}/night</span>
-                                        </div>
-                                    </Popup>
-                                </Marker>
-                            </MapContainer>
-                        </div>
-
-                        <div className="mt-4 flex items-center justify-between">
-                            <p className="text-xs text-gray-500">
-                                * Location is approximate and may not represent the exact address
-                            </p>
-                            <button
-                                onClick={() => {
-                                    const coords = getCoordinatesFromLocation(property.location);
-                                    window.open(`https://www.google.com/maps/@${coords[0]},${coords[1]},15z`, '_blank');
-                                }}
-                                className="text-blue-600 hover:text-blue-800 text-sm font-medium"
-                            >
-                                View on Google Maps →
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Description in a Box */}
-                    <div className="mb-6 bg-gray-50 border border-gray-200 rounded-xl p-4 text-gray-700">
-                        {property.description}
-                    </div>
-
-                    {/* Stay Insights: guest-verified Eco Score, Fair Price Index, footprint, review pulse */}
-                    {property.coLiving?.enabled && property.beds > 1 && (
-                        <CoLivingPanel listing={property} startDate={rooms[0]?.startDate} endDate={rooms[0]?.endDate} />
-                    )}
-                    <StayInsights listingId={id} />
-
-                    {/* RAG Q&A over this stay's guest reviews */}
-                    <AskReviews listingId={id} />
+                    </aside>
                 </div>
+            </main>
 
-                {/* Extreme right: Summary Card */}
-                <div className="w-full lg:w-96 flex-shrink-0 lg:ml-auto">
-                    <div className="bg-white rounded-xl shadow p-6 mb-6">
-                        <h3 className="text-lg font-bold mb-2">Summary</h3>
-                        <div className="mb-2">
-                            <span className="font-semibold">No. of Rooms:</span> {rooms.length}
-                        </div>
-                        <div className="mb-2">
-                            <span className="font-semibold">Guests:</span> {totalGuests}
-                        </div>
-                        <div className="mb-2">
-                            <span className="font-semibold">Total Nights:</span> {totalNights}
-                        </div>
-                        <div className="mb-2">
-                            <span className="font-semibold">Total:</span> ₹{totalAmount}
-                        </div>
-                        <div className="mb-2">
-                            <span className="font-semibold">Address:</span>
-                            <div className="text-gray-600 break-words">
-                                {property.location
-                                    ? property.location
-                                    : <span className="text-gray-400">No address provided.</span>
-                                }
-                            </div>
-                        </div>
-                        {/* Map placeholder */}
-                        <div className="w-full h-48 bg-gray-200 rounded-lg mt-4 overflow-hidden border border-gray-300">
-                            <MapContainer
-                                center={getCoordinatesFromLocation(property.location)}
-                                zoom={13}
-                                style={{ height: '100%', width: '100%' }}
-                            >
-                                <TileLayer
-                                    url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-                                />
-                                <Marker position={getCoordinatesFromLocation(property.location)}>
-                                    <Popup>
-                                        <div className="text-center">
-                                            <strong>{property.title}</strong>
-                                            <br />
-                                            <span className="text-sm text-gray-600">{property.location}</span>
-                                            <br />
-                                            <span className="text-green-600 font-semibold">₹{property.price}/night</span>
-                                        </div>
-                                    </Popup>
-                                </Marker>
-                            </MapContainer>
-                        </div>
-                        <p className="text-xs text-gray-500 mt-2">
-                            * Approximate location based on area information
-                        </p>
-                        {/* Proceed to Payment Button */}
-                        <form onSubmit={handleBooking} className="mt-6">
-                            {bookingError && <div className="mb-3 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{bookingError.message}</div>}
-                            <button
-                                type="submit"
-                                className="w-full bg-green-600 text-white px-6 py-2 rounded hover:bg-green-700 transition"
-                            >
-                                Proceed to Payment
-                            </button>
-                        </form>
-                        {bookingError?.code === 'unavailable' && (
-                            <RadarJoin listing={property} startDate={rooms[0]?.startDate} endDate={rooms[0]?.endDate} className="mt-4" />
-                        )}
-
-                        {/* Property Owner Information */}
-                        <div className="mt-6 p-4 bg-blue-50 border border-blue-200 rounded-lg">
-                            <h3 className="text-lg font-semibold text-gray-800 mb-3 flex items-center gap-2">
-                                <FaUser className="text-blue-600" />
-                                Property Owner
-                            </h3>
-                            <div className="space-y-3">
-                                <div className="flex items-center gap-3">
-                                    <div className="w-12 h-12 bg-blue-600 rounded-full flex items-center justify-center text-white font-bold text-lg">
-                                        {property.owner?.name ? property.owner.name.charAt(0).toUpperCase() : 'O'}
-                                    </div>
-                                    <div>
-                                        <p className="font-medium text-gray-800">
-                                            {property.owner?.name || 'Property Owner'}
-                                        </p>
-                                        <p className="text-sm text-gray-600">Verified Host</p>
-                                    </div>
-                                </div>
-
-                                {property.owner?.email && (
-                                    <div className="flex items-center gap-2 text-gray-700">
-                                        <FaEnvelope className="text-blue-600" />
-                                        <a
-                                            href={`mailto:${property.owner.email}`}
-                                            className="text-blue-600 hover:text-blue-800 transition"
-                                        >
-                                            {property.owner.email}
-                                        </a>
-                                    </div>
-                                )}
-
-                                {property.owner?.phone && (
-                                    <div className="flex items-center gap-2 text-gray-700">
-                                        <FaPhone className="text-green-600" />
-                                        <a
-                                            href={`tel:${property.owner.phone}`}
-                                            className="text-green-600 hover:text-green-800 transition"
-                                        >
-                                            {property.owner.phone}
-                                        </a>
-                                    </div>
-                                )}
-
-                                <div className="flex items-center gap-2 text-gray-700">
-                                    <FaCalendarAlt className="text-purple-600" />
-                                    <span className="text-sm">
-                                        Hosting since {new Date(property.owner?.createdAt || property.createdAt).getFullYear()}
-                                    </span>
-                                </div>
-
-                                <div className="flex items-center gap-2 text-gray-700">
-                                    <FaHome className="text-orange-600" />
-                                    <span className="text-sm">
-                                        {hostProperties.length + 1} Properties Listed
-                                    </span>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Host's Other Properties */}
-                        {hostProperties.length > 0 && (
-                            <div className="mt-6 p-4 bg-green-50 border border-green-200 rounded-lg">
-                                <h4 className="font-semibold text-gray-800 mb-3 flex items-center gap-2">
-                                    <FaHome className="text-green-600" />
-                                    More Properties by {property.owner?.name || 'This Host'}
-                                </h4>
-                                <div className="space-y-3 max-h-64 overflow-y-auto">
-                                    {hostProperties.slice(0, 3).map((hostProperty) => (
-                                        <div
-                                            key={hostProperty._id}
-                                            onClick={() => navigate(`/listing/${hostProperty._id}`)}
-                                            className="bg-white p-3 rounded-lg border hover:shadow-md transition-shadow cursor-pointer"
-                                        >
-                                            <div className="flex gap-3">
-                                                {hostProperty.images?.length > 0 && (
-                                                    <img
-                                                        src={hostProperty.images[0]}
-                                                        alt={hostProperty.title}
-                                                        className="w-16 h-16 object-cover rounded-lg flex-shrink-0"
-                                                    />
-                                                )}
-                                                <div className="flex-grow min-w-0">
-                                                    <h5 className="font-medium text-gray-800 truncate">
-                                                        {hostProperty.title}
-                                                    </h5>
-                                                    <p className="text-sm text-gray-600 truncate">
-                                                        {hostProperty.location}
-                                                    </p>
-                                                    <div className="flex items-center justify-between mt-1">
-                                                        <span className="text-sm font-bold text-green-600">
-                                                            ₹{hostProperty.price?.toLocaleString()}/night
-                                                        </span>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    ))}
-                                    {hostProperties.length > 3 && (
-                                        <div className="text-center pt-2 border-t">
-                                            <p className="text-sm text-gray-600 mb-2">
-                                                +{hostProperties.length - 3} more properties by this host
-                                            </p>
-                                            <button
-                                                onClick={() => {
-                                                    // Navigate to bookings page with host filter (future enhancement)
-                                                    navigate('/bookings');
-                                                }}
-                                                className="text-green-600 hover:text-green-700 text-sm font-medium"
-                                            >
-                                                View All Properties →
-                                            </button>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Add Review Form */}
-                        <div className="mt-6">
-                            <AddReviewForm
-                                listingId={property._id}
-                                userBookings={userBookings}
-                                onReviewAdded={() => {
-                                    // Refresh reviews section (could trigger a re-fetch)
-                                    window.location.reload(); // Simple approach
-                                }}
-                            />
-                        </div>
-
-                        {/* See Reviews Button */}
-                        <div className="mt-6">
-                            <button
-                                onClick={() => setShowReviewsModal(true)}
-                                className="w-full bg-green-600 hover:bg-green-700 text-white py-3 px-4 rounded-lg transition duration-200 flex items-center justify-center gap-2 font-medium"
-                            >
-                                <FaComments className="text-lg" />
-                                <span>
-                                    {reviewStats ? (
-                                        <>
-                                            See All Reviews
-                                            <span className="ml-2 bg-green-500 text-white px-2 py-1 rounded-full text-sm">
-                                                {reviewStats.averageRating?.toFixed(1)} ★ ({reviewStats.totalReviews})
-                                            </span>
-                                        </>
-                                    ) : (
-                                        'See All Reviews'
-                                    )}
-                                </span>
-                            </button>
-                        </div>
-                    </div>
-                    <button
-                        onClick={() => navigate('/bookings')}
-                        className="w-full bg-gray-100 hover:bg-gray-200 text-gray-700 py-2 rounded transition"
-                    >
-                        Back to Bookings
-                    </button>
-                </div>
-            </div>
-
-            {/* Reviews Modal */}
-            <ReviewsModal
-                isOpen={showReviewsModal}
-                onClose={() => setShowReviewsModal(false)}
-                listingId={property._id}
-                propertyTitle={property.title}
-            />
+            {photo !== null && <Lightbox images={images} index={photo} onIndex={setPhoto} onClose={() => setPhoto(null)} />}
+            <ReviewsModal isOpen={showReviews} onClose={() => setShowReviews(false)} listingId={property._id} propertyTitle={property.title} />
         </>
     );
 };

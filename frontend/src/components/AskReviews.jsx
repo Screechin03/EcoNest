@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { HiSparkles } from 'react-icons/hi2';
 import { FiArrowUp, FiStar, FiAlertCircle } from 'react-icons/fi';
 import { aiService } from '../services/aiService';
 
@@ -28,47 +27,46 @@ export default function AskReviews({ listingId }) {
             const m = part.match(/^\[(\d+)\]$/);
             if (!m || !sources[Number(m[1]) - 1]) return <span key={i}>{part}</span>;
             return (
-                <a key={i} href={`#src-${m[1]}`} className="mx-0.5 inline-grid h-5 min-w-5 place-items-center rounded-md bg-forest-100 px-1 text-[11px] font-bold text-forest-800 hover:bg-forest-700 hover:text-white">
-                    {m[1]}
+                <a key={i} href={`#src-${m[1]}`} className="align-super text-[11px] font-semibold text-forest-800 hover:underline">
+                    [{m[1]}]
                 </a>
             );
         });
 
     return (
-        <section className="card mb-6 p-6" aria-labelledby="ask-reviews-title">
-            <div className="flex items-center gap-3">
-                <span className="grid h-10 w-10 place-items-center rounded-2xl bg-gradient-to-br from-clay-400 to-clay-600 text-white"><HiSparkles /></span>
-                <div>
-                    <h2 id="ask-reviews-title" className="font-display text-xl font-semibold">Ask the reviews</h2>
-                    <p className="text-sm text-ink-muted">Answers come only from what past guests wrote, with sources.</p>
-                </div>
-            </div>
+        <div aria-labelledby="ask-reviews-title">
+            <h3 id="ask-reviews-title" className="text-[15px] font-medium">Ask past guests</h3>
+            <p className="mt-0.5 text-sm text-ink-muted">Answers are pulled from what guests wrote, with the reviews quoted.</p>
 
             <form
                 onSubmit={(e) => {
                     e.preventDefault();
                     ask();
                 }}
-                className="mt-5 flex items-center gap-2 rounded-full border border-ink/10 bg-sand-50 p-1.5 focus-within:border-forest-400 focus-within:ring-4 focus-within:ring-forest-500/10"
+                className="mt-3 flex gap-2"
             >
                 <input
                     value={question}
                     onChange={(e) => setQuestion(e.target.value)}
-                    placeholder="e.g. Is parking easy to find?"
+                    placeholder="Is parking easy to find?"
                     maxLength={300}
                     aria-label="Ask a question about this stay"
-                    className="min-w-0 flex-1 bg-transparent px-4 py-2 text-sm outline-none placeholder:text-ink-muted"
+                    className="input min-w-0 flex-1"
                 />
-                <button disabled={state.status === 'loading' || question.trim().length < 3} className="grid h-9 w-9 place-items-center rounded-full bg-forest-800 text-white disabled:bg-ink/15" aria-label="Ask">
-                    {state.status === 'loading' ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : <FiArrowUp />}
+                <button disabled={state.status === 'loading' || question.trim().length < 3} className="btn-secondary shrink-0">
+                    {state.status === 'loading' ? 'Searching…' : 'Ask'}
                 </button>
             </form>
 
-            <div className="mt-3 flex flex-wrap gap-2">
-                {PRESETS.map((p) => (
-                    <button key={p} onClick={() => ask(p)} className="chip" disabled={state.status === 'loading'}>{p}</button>
+            <p className="mt-2 text-[13px] text-ink-muted">
+                Try:{' '}
+                {PRESETS.map((p, i) => (
+                    <span key={p}>
+                        <button type="button" onClick={() => ask(p)} disabled={state.status === 'loading'} className="underline decoration-ink/25 underline-offset-2 hover:text-ink hover:decoration-ink">{p}</button>
+                        {i < PRESETS.length - 1 && ' · '}
+                    </span>
                 ))}
-            </div>
+            </p>
 
             {state.status === 'loading' && (
                 <div className="mt-5 space-y-2">
@@ -80,18 +78,18 @@ export default function AskReviews({ listingId }) {
                 <p role="alert" className="mt-5 flex items-center gap-2 text-sm text-red-700"><FiAlertCircle /> {state.error}</p>
             )}
             {state.status === 'done' && (
-                <div className="mt-5 animate-fade-up">
+                <div className="mt-5 border-l-2 border-ink/15 pl-4">
                     <p className="text-[15px] leading-relaxed text-ink">{renderAnswer(state.data.answer, state.data.sources)}</p>
                     {state.data.sources.length > 0 && (
                         <ol className="mt-4 space-y-2">
                             {state.data.sources.map((s) => (
-                                <li key={s.n} id={`src-${s.n}`} className="flex gap-3 rounded-2xl bg-sand-50 p-3 text-sm target:ring-2 target:ring-forest-400">
-                                    <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-white text-xs font-bold text-forest-800 ring-1 ring-ink/10">{s.n}</span>
+                                <li key={s.n} id={`src-${s.n}`} className="flex gap-3 text-sm target:bg-sand-100">
+                                    <span className="w-5 shrink-0 text-xs font-semibold text-ink-muted num">[{s.n}]</span>
                                     <div className="min-w-0">
                                         <p className="text-ink-soft">“{s.excerpt}”</p>
                                         <p className="mt-1 flex items-center gap-2 text-xs text-ink-muted">
                                             {s.author}
-                                            {s.rating && <span className="flex items-center gap-0.5"><FiStar className="fill-current text-clay-500" size={10} /> {s.rating}</span>}
+                                            {s.rating && <span className="flex items-center gap-0.5"><FiStar className="fill-current" size={10} /> {s.rating}</span>}
                                             {s.date && <span>· {new Date(s.date).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })}</span>}
                                         </p>
                                     </div>
@@ -104,6 +102,6 @@ export default function AskReviews({ listingId }) {
                     </p>
                 </div>
             )}
-        </section>
+        </div>
     );
 }

@@ -131,7 +131,7 @@ const perks = [
 /** Split-screen layout shared by sign-in and sign-up. */
 export default function AuthLayout({ image, eyebrow, title, subtitle, quote, children }) {
     return (
-        <div className="min-h-screen bg-sand-50 pt-[72px] lg:pt-0">
+        <div className="min-h-screen bg-sand-50 pt-16 lg:pt-0">
             <div className="grid min-h-screen lg:grid-cols-2">
                 {/* Visual panel */}
                 <aside className="grain relative hidden overflow-hidden lg:sticky lg:top-0 lg:block lg:h-screen">

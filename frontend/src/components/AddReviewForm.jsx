@@ -1,311 +1,193 @@
-import React, { useState } from 'react';
-import { FaStar, FaPaperPlane, FaLeaf, FaWater, FaRecycle, FaTrashAlt } from 'react-icons/fa';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { FiCheck, FiChevronDown, FiStar } from 'react-icons/fi';
 import { API_URL } from '../config';
 
-const AddReviewForm = ({ listingId, onReviewAdded, userBookings = [] }) => {
-    const [formData, setFormData] = useState({
-        bookingId: '',
-        rating: 0,
-        comment: '',
-        sustainability: {
-            energyEfficiency: 0,
-            waterConservation: 0,
-            wasteManagement: 0,
-            carbonFootprint: 0
-        }
-    });
-    const [hoveredRating, setHoveredRating] = useState(0);
-    const [hoveredSustainability, setHoveredSustainability] = useState({
-        energyEfficiency: 0,
-        waterConservation: 0,
-        wasteManagement: 0,
-        carbonFootprint: 0
-    });
-    const [isSubmitting, setIsSubmitting] = useState(false);
-    const [message, setMessage] = useState({ type: '', text: '' });
+const WORDS = ['', 'Poor', 'Below what was promised', 'Fine', 'Good', 'Excellent'];
+const ECO = [
+    ['energyEfficiency', 'Energy', 'Efficient appliances, LED lights, solar'],
+    ['waterConservation', 'Water', 'Low-flow taps, rainwater harvesting'],
+    ['wasteManagement', 'Waste', 'Recycling and compost, little single-use plastic'],
+    ['carbonFootprint', 'Getting around', 'Walkable, near public transport'],
+];
+const MAX = 1000;
+const day = (d) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+const stayLabel = (b) => `${day(b.startDate)} – ${day(b.endDate)} ${new Date(b.endDate).getFullYear()}`;
 
-    // Filter bookings for this specific listing that are confirmed
-    const eligibleBookings = userBookings.filter(booking =>
-        booking.listing?._id === listingId &&
-        booking.status === 'confirmed' &&
-        !booking.hasReviewed // Assuming we add this flag when user reviews
+/** Five stars as a radio group: arrow keys move, one colour, a word for the value. */
+function Stars({ value, onChange, size = 26, label }) {
+    const [hover, setHover] = useState(0);
+    const shown = hover || value;
+    return (
+        <div className="flex items-center gap-3">
+            <div role="radiogroup" aria-label={label} className="flex" onMouseLeave={() => setHover(0)}>
+                {[1, 2, 3, 4, 5].map((n) => (
+                    <button
+                        key={n} type="button" role="radio" aria-checked={value === n} aria-label={`${n} of 5`}
+                        tabIndex={value ? (value === n ? 0 : -1) : n === 1 ? 0 : -1}
+                        onClick={() => onChange(value === n ? 0 : n)} onMouseEnter={() => setHover(n)}
+                        onKeyDown={(e) => {
+                            if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { e.preventDefault(); onChange(Math.min(5, (value || 0) + 1)); }
+                            if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { e.preventDefault(); onChange(Math.max(1, (value || 2) - 1)); }
+                        }}
+                        className="rounded p-0.5 text-forest-800 outline-none focus-visible:ring-2 focus-visible:ring-forest-600"
+                    >
+                        <FiStar size={size} strokeWidth={1.5} fill={n <= shown ? 'currentColor' : 'none'} className={n <= shown ? '' : 'text-ink/25'} />
+                    </button>
+                ))}
+            </div>
+            <span className="text-sm text-ink-soft" aria-live="polite">{shown ? WORDS[shown] : ''}</span>
+        </div>
     );
+}
 
-    const handleSubmit = async (e) => {
-        e.preventDefault();
+export default function AddReviewForm({ listingId, onReviewAdded, userBookings = [] }) {
+    const now = Date.now();
+    const [reviewed, setReviewed] = useState(() => new Set()); // bookings this guest has already reviewed
+    const hasBookings = userBookings.length > 0;
+    useEffect(() => {
+        const token = localStorage.getItem('token');
+        if (!token || !hasBookings) return undefined;
+        let live = true;
+        fetch(`${API_URL}/reviews/user/my-reviews?limit=100`, { headers: { Authorization: `Bearer ${token}` } })
+            .then((r) => (r.ok ? r.json() : { reviews: [] }))
+            .then((d) => live && setReviewed(new Set((d.reviews || []).map((r) => String(r.bookingId)))))
+            .catch(() => {});
+        return () => { live = false; };
+    }, [hasBookings]);
+    const mine = userBookings.filter((b) => (b.listing?._id || b.listing) === listingId && b.status === 'confirmed');
+    const eligible = mine.filter((b) => new Date(b.startDate) <= now && !reviewed.has(String(b._id))).sort((a, b) => new Date(b.startDate) - new Date(a.startDate));
+    const upcoming = mine.filter((b) => new Date(b.startDate) > now).sort((a, b) => new Date(a.startDate) - new Date(b.startDate))[0];
 
-        if (!formData.bookingId || !formData.rating || !formData.comment.trim()) {
-            setMessage({ type: 'error', text: 'Please fill in all required fields' });
-            return;
-        }
+    const [open, setOpen] = useState(false);
+    const [picked, setBookingId] = useState('');
+    const [rating, setRating] = useState(0);
+    const [comment, setComment] = useState('');
+    const [eco, setEco] = useState({ energyEfficiency: 0, waterConservation: 0, wasteManagement: 0, carbonFootprint: 0 });
+    const [showEco, setShowEco] = useState(false);
+    const [state, setState] = useState({ status: 'idle', error: '' });
 
-        setIsSubmitting(true);
-        setMessage({ type: '', text: '' });
+    // Bookings load after the page, so default to the latest stay at render time, not at mount.
+    const bookingId = eligible.some((b) => b._id === picked) ? picked : eligible[0]?._id;
 
-        try {
-            const token = localStorage.getItem('token');
-            if (!token) {
-                setMessage({ type: 'error', text: 'Please login to leave a review' });
-                return;
-            }
-
-            const response = await fetch(`${API_URL}/reviews`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
-                },
-                body: JSON.stringify({
-                    listingId,
-                    bookingId: formData.bookingId,
-                    rating: formData.rating,
-                    comment: formData.comment.trim(),
-                    sustainability: formData.sustainability
-                })
-            });
-
-            const data = await response.json();
-
-            if (response.ok) {
-                setMessage({ type: 'success', text: 'Review submitted successfully!' });
-                setFormData({ bookingId: '', rating: 0, comment: '' });
-                if (onReviewAdded) {
-                    onReviewAdded(data.review);
-                }
-            } else {
-                setMessage({ type: 'error', text: data.message || 'Failed to submit review' });
-            }
-        } catch (error) {
-            console.error('Error submitting review:', error);
-            setMessage({ type: 'error', text: 'Network error. Please try again.' });
-        } finally {
-            setIsSubmitting(false);
-        }
-    };
-
-    const handleRatingClick = (rating) => {
-        setFormData(prev => ({ ...prev, rating }));
-    };
-
-    const handleSustainabilityRatingClick = (category, rating) => {
-        setFormData(prev => ({
-            ...prev,
-            sustainability: {
-                ...prev.sustainability,
-                [category]: rating
-            }
-        }));
-    };
-
-    const renderStars = () => {
-        return Array.from({ length: 5 }, (_, index) => {
-            const starValue = index + 1;
-            const isActive = starValue <= (hoveredRating || formData.rating);
-
-            return (
-                <button
-                    key={index}
-                    type="button"
-                    className={`text-2xl transition-colors ${isActive ? 'text-yellow-400' : 'text-gray-300'
-                        } hover:text-yellow-400`}
-                    onClick={() => handleRatingClick(starValue)}
-                    onMouseEnter={() => setHoveredRating(starValue)}
-                    onMouseLeave={() => setHoveredRating(0)}
-                >
-                    <FaStar />
-                </button>
-            );
-        });
-    };
-
-    const renderSustainabilityStars = (category) => {
-        return Array.from({ length: 5 }, (_, index) => {
-            const starValue = index + 1;
-            const isActive = starValue <= (hoveredSustainability[category] || formData.sustainability[category]);
-
-            return (
-                <button
-                    key={index}
-                    type="button"
-                    className={`text-lg transition-colors ${isActive ? 'text-green-500' : 'text-gray-300'
-                        } hover:text-green-500`}
-                    onClick={() => handleSustainabilityRatingClick(category, starValue)}
-                    onMouseEnter={() => setHoveredSustainability(prev => ({ ...prev, [category]: starValue }))}
-                    onMouseLeave={() => setHoveredSustainability(prev => ({ ...prev, [category]: 0 }))}
-                >
-                    <FaStar />
-                </button>
-            );
-        });
-    };
-
-    // Don't show the form if user has no eligible bookings
-    if (eligibleBookings.length === 0) {
+    if (!eligible.length) {
         return (
-            <div className="bg-gray-50 rounded-lg p-6 text-center">
-                <p className="text-gray-600">
-                    You need to complete a booking for this property before you can leave a review.
-                </p>
+            <p className="rounded-lg border border-ink/10 bg-white px-4 py-3 text-sm text-ink-soft">
+                {mine.some((b) => reviewed.has(String(b._id)))
+                    ? <>Thanks for reviewing your stay here. It counts toward this home’s Fidelity score.</>
+                    : upcoming
+                    ? <>You’re staying here from <span className="font-medium text-ink">{day(upcoming.startDate)}</span>. You can review it once your stay begins.</>
+                    : <>Every review here comes from a guest who paid for a stay. <Link to="/my-bookings" className="font-medium text-ink underline decoration-ink/25 underline-offset-4 hover:decoration-ink">Stayed here?</Link> You can review it from the day you check in.</>}
+            </p>
+        );
+    }
+
+    if (state.status === 'done') {
+        return (
+            <div role="status" className="flex items-start gap-3 rounded-lg border border-forest-200 bg-forest-50 px-4 py-3">
+                <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-forest-800 text-white"><FiCheck size={12} strokeWidth={3} /></span>
+                <p className="text-sm text-forest-900">Thanks. Your review is live, and it counts toward this home’s Fidelity score at the next update.</p>
             </div>
         );
     }
 
-    return (
-        <div className="bg-white rounded-lg p-6 shadow-md border">
-            <h3 className="text-xl font-bold mb-4 flex items-center gap-2">
-                <FaStar className="text-yellow-400" />
-                Leave a Review
-            </h3>
+    if (!open) {
+        return (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-ink/10 bg-white px-4 py-3">
+                <p className="text-sm text-ink-soft">You stayed here {stayLabel(eligible[0])}. How was it?</p>
+                <button type="button" className="btn-secondary py-2" onClick={() => setOpen(true)}>Write a review</button>
+            </div>
+        );
+    }
 
-            {message.text && (
-                <div className={`mb-4 p-3 rounded-lg ${message.type === 'success'
-                    ? 'bg-green-100 text-green-800 border border-green-200'
-                    : 'bg-red-100 text-red-800 border border-red-200'
-                    }`}>
-                    {message.text}
-                </div>
+    const submit = async (e) => {
+        e.preventDefault();
+        if (!rating) return setState({ status: 'idle', error: 'Choose a rating from 1 to 5.' });
+        if (comment.trim().length < 10) return setState({ status: 'idle', error: 'Write at least a sentence, so other guests know why.' });
+        setState({ status: 'sending', error: '' });
+        try {
+            const res = await fetch(`${API_URL}/reviews`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token')}` },
+                body: JSON.stringify({ listingId, bookingId, rating, comment: comment.trim(), sustainability: eco }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.message || data.error || 'Could not send your review. Try again.');
+            setState({ status: 'done', error: '' });
+            onReviewAdded?.(data.review);
+        } catch (err) {
+            setState({ status: 'idle', error: err.message });
+        }
+    };
+
+    return (
+        <form onSubmit={submit} className="rounded-xl border border-ink/10 bg-white p-5 sm:p-6" aria-labelledby="review-title" noValidate>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 id="review-title" className="font-display text-[1.25rem] font-medium">Review your stay</h3>
+                <p className="text-[13px] text-ink-muted">Shown publicly with your first name</p>
+            </div>
+
+            {eligible.length > 1 ? (
+                <fieldset className="mt-4">
+                    <legend className="text-sm font-medium text-ink">Which stay?</legend>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                        {eligible.map((b) => (
+                            <label key={b._id} className={`cursor-pointer rounded-md border px-3 py-1.5 text-sm transition ${bookingId === b._id ? 'border-ink bg-ink text-white' : 'border-ink/15 text-ink-soft hover:border-ink/40'}`}>
+                                <input type="radio" name="stay" value={b._id} checked={bookingId === b._id} onChange={() => setBookingId(b._id)} className="sr-only" />
+                                {stayLabel(b)}
+                            </label>
+                        ))}
+                    </div>
+                </fieldset>
+            ) : (
+                <p className="mt-1 text-sm text-ink-muted">Your stay, {stayLabel(eligible[0])}</p>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-4">
-                {/* Booking Selection */}
-                <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                        Select your booking
-                    </label>
-                    <select
-                        value={formData.bookingId}
-                        onChange={(e) => setFormData(prev => ({ ...prev, bookingId: e.target.value }))}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent"
-                        required
-                    >
-                        <option value="">Select a booking...</option>
-                        {eligibleBookings.map(booking => (
-                            <option key={booking._id} value={booking._id}>
-                                Booking from {new Date(booking.startDate).toLocaleDateString()} to {new Date(booking.endDate).toLocaleDateString()}
-                            </option>
-                        ))}
-                    </select>
+            <div className="mt-5">
+                <p className="text-sm font-medium text-ink" id="overall">Overall</p>
+                <div className="mt-1.5"><Stars value={rating} onChange={setRating} label="Overall rating" /></div>
+            </div>
+
+            <div className="mt-5">
+                <div className="flex items-baseline justify-between">
+                    <label htmlFor="review-text" className="text-sm font-medium text-ink">What should the next guest know?</label>
+                    <span className={`text-[13px] num ${comment.length > MAX - 50 ? 'text-clay-700' : 'text-ink-muted'}`}>{comment.length}/{MAX}</span>
                 </div>
+                <textarea
+                    id="review-text" rows={5} maxLength={MAX} value={comment} onChange={(e) => setComment(e.target.value)}
+                    className="input mt-1.5 resize-y" placeholder="What matched the listing, what didn’t, and who it suits."
+                />
+            </div>
 
-                {/* Rating */}
-                <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                        Rating {formData.rating > 0 && `(${formData.rating} out of 5)`}
-                    </label>
-                    <div className="flex gap-1">
-                        {renderStars()}
-                    </div>
-                </div>
-
-                {/* Comment */}
-                <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                        Your review
-                    </label>
-                    <textarea
-                        value={formData.comment}
-                        onChange={(e) => setFormData(prev => ({ ...prev, comment: e.target.value }))}
-                        placeholder="Share your experience with this property..."
-                        rows={4}
-                        maxLength={1000}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent resize-none"
-                        required
-                    />
-                    <div className="text-right text-sm text-gray-500 mt-1">
-                        {formData.comment.length}/1000 characters
-                    </div>
-                </div>
-
-                {/* Sustainability Ratings */}
-                <div>
-                    <h4 className="block text-md font-medium text-gray-700 mb-2 flex items-center">
-                        <FaLeaf className="text-green-500 mr-2" />
-                        Sustainability Ratings (Optional)
-                    </h4>
-                    <p className="text-sm text-gray-600 mb-4">
-                        Help future guests by rating the property's eco-friendly features
-                    </p>
-
-                    <div className="space-y-4 bg-green-50 p-4 rounded-lg">
-                        {/* Energy Efficiency */}
-                        <div>
-                            <label className="flex items-center text-sm font-medium text-gray-700 mb-1">
-                                <FaLeaf className="text-yellow-500 mr-2" />
-                                Energy Efficiency {formData.sustainability.energyEfficiency > 0 && `(${formData.sustainability.energyEfficiency})`}
-                            </label>
-                            <div className="flex gap-1">
-                                {renderSustainabilityStars('energyEfficiency')}
-                            </div>
-                            <p className="text-xs text-gray-500 mt-1">
-                                Solar panels, energy-efficient appliances, LED lighting
-                            </p>
-                        </div>
-
-                        {/* Water Conservation */}
-                        <div>
-                            <label className="flex items-center text-sm font-medium text-gray-700 mb-1">
-                                <FaWater className="text-blue-500 mr-2" />
-                                Water Conservation {formData.sustainability.waterConservation > 0 && `(${formData.sustainability.waterConservation})`}
-                            </label>
-                            <div className="flex gap-1">
-                                {renderSustainabilityStars('waterConservation')}
-                            </div>
-                            <p className="text-xs text-gray-500 mt-1">
-                                Low-flow fixtures, rainwater harvesting, efficient irrigation
-                            </p>
-                        </div>
-
-                        {/* Waste Management */}
-                        <div>
-                            <label className="flex items-center text-sm font-medium text-gray-700 mb-1">
-                                <FaRecycle className="text-green-600 mr-2" />
-                                Waste Management {formData.sustainability.wasteManagement > 0 && `(${formData.sustainability.wasteManagement})`}
-                            </label>
-                            <div className="flex gap-1">
-                                {renderSustainabilityStars('wasteManagement')}
-                            </div>
-                            <p className="text-xs text-gray-500 mt-1">
-                                Recycling facilities, composting, waste reduction efforts
-                            </p>
-                        </div>
-
-                        {/* Carbon Footprint */}
-                        <div>
-                            <label className="flex items-center text-sm font-medium text-gray-700 mb-1">
-                                <FaTrashAlt className="text-red-500 mr-2" />
-                                Carbon Footprint {formData.sustainability.carbonFootprint > 0 && `(${formData.sustainability.carbonFootprint})`}
-                            </label>
-                            <div className="flex gap-1">
-                                {renderSustainabilityStars('carbonFootprint')}
-                            </div>
-                            <p className="text-xs text-gray-500 mt-1">
-                                Overall environmental impact and emissions reduction
-                            </p>
-                        </div>
-                    </div>
-                </div>
-
-                {/* Submit Button */}
-                <button
-                    type="submit"
-                    disabled={isSubmitting || !formData.bookingId || !formData.rating || !formData.comment.trim()}
-                    className="w-full bg-green-600 text-white py-3 px-4 rounded-lg hover:bg-green-700 disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"
-                >
-                    {isSubmitting ? (
-                        <>
-                            <div className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></div>
-                            Submitting...
-                        </>
-                    ) : (
-                        <>
-                            <FaPaperPlane />
-                            Submit Review
-                        </>
-                    )}
+            <div className="mt-5 border-t border-ink/10 pt-4">
+                <button type="button" onClick={() => setShowEco((v) => !v)} aria-expanded={showEco} className="flex w-full items-center justify-between gap-3 text-left">
+                    <span>
+                        <span className="text-sm font-medium text-ink">How green was it?</span>
+                        <span className="ml-2 text-[13px] text-ink-muted">optional</span>
+                    </span>
+                    <FiChevronDown className={`shrink-0 text-ink-muted transition ${showEco ? 'rotate-180' : ''}`} />
                 </button>
-            </form>
-        </div>
-    );
-};
+                {showEco && (
+                    <ul className="mt-3 divide-y divide-ink/10">
+                        {ECO.map(([key, name, hint]) => (
+                            <li key={key} className="grid gap-2 py-3 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-6">
+                                <div>
+                                    <p className="text-sm font-medium text-ink">{name}</p>
+                                    <p className="text-[13px] text-ink-muted">{hint}</p>
+                                </div>
+                                <Stars value={eco[key]} onChange={(v) => setEco((p) => ({ ...p, [key]: v }))} size={18} label={`${name} rating`} />
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </div>
 
-export default AddReviewForm;
+            {state.error && <p role="alert" className="mt-4 text-sm text-clay-700">{state.error}</p>}
+
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+                <button type="submit" className="btn-primary" disabled={state.status === 'sending'}>{state.status === 'sending' ? 'Posting…' : 'Post review'}</button>
+                <button type="button" className="text-sm text-ink-soft hover:text-ink" onClick={() => setOpen(false)}>Not now</button>
+            </div>
+        </form>
+    );
+}

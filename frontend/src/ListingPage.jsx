@@ -184,7 +184,7 @@ const ListingPage = () => {
             location: listing.location,
             tags: listing.tags.join(', '),
             description: listing.description || '',
-            ownerEmail: listing.owner?.email || '',
+            ownerEmail: listing.owner?.email || JSON.parse(localStorage.getItem('user') || '{}').email || '',
             ownerPhone: listing.owner?.phone || '',
         });
         setFormValidation({});

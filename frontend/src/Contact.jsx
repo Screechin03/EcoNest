@@ -1,344 +1,185 @@
-import React, { useState, useEffect } from 'react';
-import { toast } from 'react-toastify';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { FiArrowRight, FiCheck, FiChevronDown } from 'react-icons/fi';
+import Seo from './components/Seo';
 import { API_URL } from './config';
 
-const Contact = () => {
-    const [formData, setFormData] = useState({
-        name: '',
-        email: '',
-        subject: '',
-        message: ''
-    });
-    const [isSubmitting, setIsSubmitting] = useState(false);
-    const [activeAccordion, setActiveAccordion] = useState(null);
-    const [animation, setAnimation] = useState(false);
+const TOPICS = [
+    { id: 'booking', label: 'A stay I booked', hint: 'Changes, check-in, something not as described' },
+    { id: 'payment', label: 'Payments and refunds', hint: 'Charges, refunds, a payment that did not confirm' },
+    { id: 'hosting', label: 'Hosting', hint: 'Your listing, payouts, your Fidelity score' },
+    { id: 'other', label: 'Something else', hint: 'Partnerships, press, feedback' },
+];
 
-    // Trigger animation on page load
-    useEffect(() => {
-        setAnimation(true);
-    }, []);
+const SHORTCUTS = [
+    { to: '/my-bookings', title: 'Cancel or check a trip', body: 'Trips lists every booking, with cancellation and the refund it triggers.' },
+    { to: '/concierge', title: 'Find a stay by describing it', body: 'Plan a trip searches, checks dates and holds a home for you.', ai: true },
+    { to: '/radar', title: 'Wait for dates to free up', body: 'Join a home’s waitlist; we hold it for you if a booking falls through.' },
+    { to: '/createListing', title: 'List your home', body: 'One page, with a preview of the promises guests will check.' },
+];
 
-    const handleChange = (e) => {
-        const { name, value } = e.target;
-        setFormData(prevState => ({
-            ...prevState,
-            [name]: value
-        }));
-    };
+const FAQ = [
+    { q: 'How long is a stay held while I pay?', a: 'Fifteen minutes from the moment you reserve. Nothing is charged until you pay, and if the time runs out the dates are released for others.' },
+    { q: 'I paid but my booking didn’t confirm.', a: 'If the payment went through but the page closed before confirming, we check with the payment provider within a few minutes and confirm it for you, and you get the confirmation email. If the dates were taken in the meantime, a full refund starts automatically and we email you.' },
+    { q: 'What happens when I cancel?', a: 'Cancel from Trips. For a paid booking the full amount is refunded to your original payment method; banks usually take 3–5 working days.' },
+    { q: 'What is the Fidelity score?', a: 'A 0–100 measure of how reliably a home delivers what its listing promises, built from guests’ reviews, private post-stay feedback and completed stays. It is shown with a range, because a home with few stays is scored with less certainty.' },
+    { q: 'Can I book a single room?', a: 'In homes marked as co-living, yes. You get a private room and share the kitchen and living spaces; the house rules are on the listing.' },
+];
 
-    const handleSubmit = async (e) => {
+const MAX = 4000;
+
+export default function Contact() {
+    const user = useMemo(() => { try { return JSON.parse(localStorage.getItem('user')) || {}; } catch { return {}; } }, []);
+    const { hash } = useLocation();
+    useEffect(() => { // /contact#faq from the footer
+        if (!hash) return undefined;
+        const t = setTimeout(() => document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' }), 60);
+        return () => clearTimeout(t);
+    }, [hash]);
+    const [params] = useSearchParams(); // e.g. /contact?topic=booking&ref=<id> from a trip page
+    const [topic, setTopic] = useState(() => (['booking', 'payment', 'hosting', 'other'].includes(params.get('topic')) ? params.get('topic') : 'booking'));
+    const [form, setForm] = useState({ name: user.name || '', email: user.email || '', reference: (params.get('ref') || '').slice(0, 60), message: '' });
+    const [state, setState] = useState({ status: 'idle', error: '', id: '' });
+    const [open, setOpen] = useState(0);
+    const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+    const current = TOPICS.find((t) => t.id === topic);
+
+    const submit = async (e) => {
         e.preventDefault();
-        setIsSubmitting(true);
-
+        if (!form.name.trim() || !form.email.trim() || form.message.trim().length < 10) {
+            setState({ status: 'error', error: 'Add your name, email and a message of at least a sentence.', id: '' });
+            return;
+        }
+        setState({ status: 'sending', error: '', id: '' });
+        const subject = `${current.label}${form.reference.trim() ? ` · ${form.reference.trim()}` : ''}`;
         try {
-            const response = await fetch(`${API_URL}/contact/submit`, {
+            const res = await fetch(`${API_URL}/contact/submit`, {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify(formData)
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: form.name.trim(), email: form.email.trim(), subject, message: form.message.trim() }),
             });
-
-            const data = await response.json();
-
-            if (response.ok) {
-                toast.success('Message sent successfully! We will get back to you soon.');
-                setFormData({
-                    name: '',
-                    email: '',
-                    subject: '',
-                    message: ''
-                });
-            } else {
-                toast.error(data.error || 'Something went wrong. Please try again.');
-            }
-        } catch (error) {
-            toast.error('Network error. Please try again later.');
-            console.error('Error submitting form:', error);
-        } finally {
-            setIsSubmitting(false);
+            const data = await res.json().catch(() => ({}));
+            if (res.status === 429) throw new Error('You have sent a few messages already. Please wait a few minutes and try again.');
+            if (!res.ok) throw new Error(data.error || 'Your message could not be sent. Please try again.');
+            setState({ status: 'sent', error: '', id: data.id });
+        } catch (err) {
+            setState({ status: 'error', error: err.message, id: '' });
         }
-    };
-
-    // Testimonial quotes
-    const quotes = [
-        {
-            text: "Boulevard helped me find the most peaceful retreat for my family vacation. Their customer support was outstanding!",
-            author: "Sarah Johnson",
-            location: "Mumbai"
-        },
-        {
-            text: "As a property owner, Boulevard has made it incredibly easy to manage bookings and connect with travelers seeking authentic experiences.",
-            author: "Rahul Mehta",
-            location: "Jaipur"
-        },
-        {
-            text: "The attention to detail and eco-friendly focus of the properties listed on Boulevard aligns perfectly with my values as a traveler.",
-            author: "Priya Sharma",
-            location: "Bangalore"
-        }
-    ];
-
-    // FAQ items
-    const faqItems = [
-        {
-            question: "How do I book a property?",
-            answer: "Browse our listings, select your desired dates, and click the \"Book Now\" button. Follow the prompts to complete your reservation with secure payment options."
-        },
-        {
-            question: "What is the cancellation policy?",
-            answer: "Cancellation policies vary by property. You can find the specific policy for each listing on the property details page before booking."
-        },
-        {
-            question: "How can I list my property on Boulevard?",
-            answer: "Register as a host, click on \"Add Listing\" in your dashboard, and follow the step-by-step guide to create your listing with photos, amenities, and pricing."
-        },
-        {
-            question: "Is Boulevard available internationally?",
-            answer: "Currently, we focus on eco-friendly accommodations across India. We have plans to expand internationally in the coming year."
-        },
-        {
-            question: "How do I contact customer support?",
-            answer: "You can reach our customer support team through this contact form, via email at support@boulevard.com, or by phone at +91 22 4321 0987, 24/7."
-        }
-    ];
-
-    const toggleAccordion = (index) => {
-        setActiveAccordion(activeAccordion === index ? null : index);
     };
 
     return (
-        <div className="pt-28 pb-16 px-4 md:px-8 bg-neutral-50">
-            <div className="max-w-7xl mx-auto">
-                {/* Header Section */}
-                <div className={`text-center mb-12 transition-all duration-1000 ${animation ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-10'}`}>
-                    <h1 className="text-4xl md:text-5xl font-bold mb-4 text-gray-800 roboto-slab">Get in Touch</h1>
-                    <p className="text-lg text-gray-600 max-w-2xl mx-auto">
-                        Have questions about booking, properties, or becoming a host? We're here to help make your stay extraordinary.
-                    </p>
-                </div>
+        <>
+            <Seo title="Contact" description="Questions about a stay, a payment or hosting on Boulevard. We reply within two working days." />
+            <main className="container-page pb-24 pt-24 sm:pt-28">
+                <header className="max-w-2xl">
+                    <p className="kicker">Contact</p>
+                    <h1 className="mt-3 font-display text-[2.4rem] font-medium leading-[1.05] tracking-tight sm:text-[3.4rem]">How can we help?</h1>
+                    <p className="mt-4 text-[16px] leading-relaxed text-ink-soft sm:text-[17px]">A person reads every message and replies within two working days. Many things are quicker to do yourself, and the links on this page go straight there.</p>
+                </header>
 
-                {/* Contact Section with Image */}
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 mb-16 items-center">
-                    <div className={`rounded-xl overflow-hidden shadow-lg transform transition duration-1000 ${animation ? 'opacity-100 translate-x-0' : 'opacity-0 -translate-x-20'}`}>
-                        <img
-                            src="/contact-hero.jpg"
-                            alt="Eco-friendly accommodation"
-                            className="w-full h-[500px] object-cover"
-                            onError={(e) => { e.target.src = "/listing1.png"; e.target.onerror = null; }}
-                        />
-                    </div>
+                <div className="mt-10 grid gap-12 border-t border-ink/10 pt-10 lg:mt-14 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:gap-16 xl:gap-24">
+                    <section aria-labelledby="write">
+                        <h2 id="write" className="font-display text-2xl font-medium">Write to us</h2>
 
-                    <div className={`transition-all duration-1000 delay-300 ${animation ? 'opacity-100 translate-x-0' : 'opacity-0 translate-x-20'}`}>
-                        <form onSubmit={handleSubmit} className="bg-white p-8 rounded-xl shadow-lg transform transition-all duration-300 hover:shadow-xl">
-                            <h2 className="text-2xl font-semibold mb-6 text-gray-800 roboto-slab">Send Us a Message</h2>
-
-                            <div className="mb-4">
-                                <label htmlFor="name" className="block text-gray-700 mb-2">Your Name</label>
-                                <input
-                                    type="text"
-                                    id="name"
-                                    name="name"
-                                    value={formData.name}
-                                    onChange={handleChange}
-                                    required
-                                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 transition-all duration-300"
-                                    placeholder="John Doe"
-                                />
+                        {state.status === 'sent' ? (
+                            <div className="mt-6 rounded-xl border border-forest-200 bg-forest-50 p-6 sm:p-8" role="status">
+                                <span className="grid h-10 w-10 place-items-center rounded-full bg-forest-700 text-white"><FiCheck /></span>
+                                <p className="mt-4 font-display text-xl">Thanks, {form.name.split(' ')[0]}. We have your message.</p>
+                                <p className="mt-2 text-[15px] leading-relaxed text-ink-soft">We’ll reply to {form.email} within two working days. A short acknowledgement is on its way there now.</p>
+                                <p className="mt-4 text-sm text-ink-muted">Reference <span className="font-mono text-ink">{state.id}</span></p>
+                                <button type="button" className="btn-secondary mt-6" onClick={() => { setForm((f) => ({ ...f, message: '', reference: '' })); setState({ status: 'idle', error: '', id: '' }); }}>Send another message</button>
                             </div>
+                        ) : (
+                            <form onSubmit={submit} noValidate className="mt-6 space-y-6">
+                                <fieldset>
+                                    <legend className="text-[13px] font-medium text-ink-soft">What is it about?</legend>
+                                    <div className="mt-2 grid grid-cols-2 gap-2">
+                                        {TOPICS.map((t) => (
+                                            <label key={t.id} className={`cursor-pointer rounded-lg border px-3.5 py-3 transition sm:px-4 ${topic === t.id ? 'border-ink bg-white shadow-[0_0_0_1px_rgb(21,33,27)]' : 'border-ink/15 bg-white/60 hover:border-ink/40'}`}>
+                                                <input type="radio" name="topic" value={t.id} checked={topic === t.id} onChange={() => setTopic(t.id)} className="sr-only" />
+                                                <span className="block text-[15px] font-medium text-ink">{t.label}</span>
+                                                <span className="mt-0.5 hidden text-[13px] leading-snug text-ink-muted sm:block">{t.hint}</span>
+                                            </label>
+                                        ))}
+                                    </div>
+                                </fieldset>
 
-                            <div className="mb-4">
-                                <label htmlFor="email" className="block text-gray-700 mb-2">Email Address</label>
-                                <input
-                                    type="email"
-                                    id="email"
-                                    name="email"
-                                    value={formData.email}
-                                    onChange={handleChange}
-                                    required
-                                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 transition-all duration-300"
-                                    placeholder="your@email.com"
-                                />
-                            </div>
-
-                            <div className="mb-4">
-                                <label htmlFor="subject" className="block text-gray-700 mb-2">Subject</label>
-                                <input
-                                    type="text"
-                                    id="subject"
-                                    name="subject"
-                                    value={formData.subject}
-                                    onChange={handleChange}
-                                    required
-                                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 transition-all duration-300"
-                                    placeholder="Booking Inquiry"
-                                />
-                            </div>
-
-                            <div className="mb-6">
-                                <label htmlFor="message" className="block text-gray-700 mb-2">Your Message</label>
-                                <textarea
-                                    id="message"
-                                    name="message"
-                                    value={formData.message}
-                                    onChange={handleChange}
-                                    required
-                                    rows="5"
-                                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 transition-all duration-300"
-                                    placeholder="Tell us what you need help with..."
-                                ></textarea>
-                            </div>
-
-                            <button
-                                type="submit"
-                                disabled={isSubmitting}
-                                className="w-full py-3 bg-green-600 text-white font-medium rounded-lg transition duration-300 hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-opacity-50 disabled:opacity-75 transform hover:scale-[1.02]"
-                            >
-                                {isSubmitting ? 'Sending...' : 'Send Message'}
-                            </button>
-                        </form>
-                    </div>
-                </div>
-
-                {/* Testimonials Section */}
-                <div className={`mb-16 transition-all duration-1000 delay-500 ${animation ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-10'}`}>
-                    <h2 className="text-3xl font-semibold text-center mb-10 roboto-slab">What Our Customers Say</h2>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-                        {quotes.map((quote, index) => (
-                            <div
-                                key={index}
-                                className="bg-white p-6 rounded-xl shadow-md transform transition-all duration-500 hover:shadow-lg hover:-translate-y-1"
-                                style={{ transitionDelay: `${index * 150}ms` }}
-                            >
-                                <div className="mb-4">
-                                    <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="#4CAF50" className="opacity-50">
-                                        <path d="M11 9.275C11 13.076 8.609 15.962 4.937 16.81L4 14.652C6.131 14.109 7.525 12.957 7.922 11.252H5V6H11V9.275ZM21 9.275C21 13.076 18.609 15.962 14.937 16.81L14 14.652C16.131 14.109 17.525 12.957 17.922 11.252H15V6H21V9.275Z" />
-                                    </svg>
+                                <div className="grid gap-5 sm:grid-cols-2">
+                                    <label className="block">
+                                        <span className="text-[13px] font-medium text-ink-soft">Your name</span>
+                                        <input className="input mt-1.5" value={form.name} onChange={set('name')} autoComplete="name" maxLength={100} required />
+                                    </label>
+                                    <label className="block">
+                                        <span className="text-[13px] font-medium text-ink-soft">Email for the reply</span>
+                                        <input className="input mt-1.5" type="email" value={form.email} onChange={set('email')} autoComplete="email" maxLength={200} required />
+                                    </label>
                                 </div>
-                                <p className="text-gray-700 mb-6 italic">{quote.text}</p>
-                                <div>
-                                    <p className="font-semibold text-gray-900">{quote.author}</p>
-                                    <p className="text-gray-500 text-sm">{quote.location}</p>
+
+                                {(topic === 'booking' || topic === 'payment') && (
+                                    <label className="block">
+                                        <span className="flex justify-between text-[13px] font-medium text-ink-soft">Booking or payment reference <span className="font-normal text-ink-muted">optional</span></span>
+                                        <input className={`input mt-1.5 ${form.reference ? "font-mono text-sm" : ""}`} value={form.reference} onChange={set('reference')} maxLength={60} placeholder="From your confirmation email, or the Trips page" />
+                                    </label>
+                                )}
+
+                                <label className="block">
+                                    <span className="flex justify-between text-[13px] font-medium text-ink-soft">Message <span className="font-normal text-ink-muted num">{form.message.length}/{MAX}</span></span>
+                                    <textarea className="input mt-1.5 min-h-[170px] resize-y leading-relaxed" value={form.message} onChange={set('message')} maxLength={MAX} required
+                                        placeholder={topic === 'booking' ? 'Which stay, which dates, and what happened.' : topic === 'payment' ? 'When you paid, the amount, and what you see now.' : topic === 'hosting' ? 'Which listing, and what you need.' : 'Tell us what’s on your mind.'} />
+                                </label>
+
+                                {state.status === 'error' && <p role="alert" className="text-sm text-clay-700">{state.error}</p>}
+                                <div className="flex flex-col-reverse items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between">
+                                    <p className="text-[13px] text-ink-muted">We use your email only to reply.</p>
+                                    <button type="submit" className="btn-primary btn-lg w-full sm:w-auto" disabled={state.status === 'sending'}>
+                                        {state.status === 'sending' ? 'Sending…' : 'Send message'}
+                                    </button>
                                 </div>
+                            </form>
+                        )}
+                    </section>
+
+                    <aside className="space-y-12">
+                        <section aria-labelledby="quicker">
+                            <h2 id="quicker" className="font-display text-2xl font-medium">Quicker to do yourself</h2>
+                            <ul className="mt-4 divide-y divide-ink/10 border-y border-ink/10">
+                                {SHORTCUTS.map((s) => (
+                                    <li key={s.to}>
+                                        <Link to={s.to} className="group flex items-start justify-between gap-4 py-4">
+                                            <span>
+                                                <span className="flex items-center gap-2 text-[15px] font-medium text-ink">
+                                                    {s.title}
+                                                    {s.ai && <span className="rounded-[4px] border border-clay-500/50 bg-clay-50 px-1 text-[9px] font-semibold leading-[14px] tracking-[0.06em] text-clay-700">AI</span>}
+                                                </span>
+                                                <span className="mt-0.5 block text-sm leading-snug text-ink-muted">{s.body}</span>
+                                            </span>
+                                            <FiArrowRight className="mt-1 shrink-0 text-ink-muted transition group-hover:translate-x-0.5 group-hover:text-ink" />
+                                        </Link>
+                                    </li>
+                                ))}
+                            </ul>
+                        </section>
+
+                        <section aria-labelledby="faq">
+                            <h2 id="faq" className="scroll-mt-24 font-display text-2xl font-medium">Common questions</h2>
+                            <div className="mt-4 border-t border-ink/10">
+                                {FAQ.map((f, i) => (
+                                    <div key={f.q} className="border-b border-ink/10">
+                                        <h3>
+                                            <button type="button" aria-expanded={open === i} aria-controls={`faq-${i}`} onClick={() => setOpen(open === i ? -1 : i)}
+                                                className="flex w-full items-center justify-between gap-4 py-4 text-left text-[15px] font-medium text-ink">
+                                                {f.q}
+                                                <FiChevronDown className={`shrink-0 text-ink-muted transition ${open === i ? 'rotate-180' : ''}`} />
+                                            </button>
+                                        </h3>
+                                        <div id={`faq-${i}`} hidden={open !== i} className="pb-4 pr-6 text-[15px] leading-relaxed text-ink-soft">{f.a}</div>
+                                    </div>
+                                ))}
                             </div>
-                        ))}
-                    </div>
+                        </section>
+                    </aside>
                 </div>
-
-                {/* Office Locations */}
-                <div className={`mb-16 transition-all duration-1000 delay-700 ${animation ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-10'}`}>
-                    <h2 className="text-3xl font-semibold text-center mb-10 roboto-slab">Our Offices</h2>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-                        <div className="bg-white rounded-xl overflow-hidden shadow-md transform transition-all duration-300 hover:shadow-lg hover:-translate-y-1">
-                            <img
-                                src="/office-mumbai.jpg"
-                                alt="Mumbai Office"
-                                className="w-full h-48 object-cover"
-                                onError={(e) => { e.target.src = "/listing2.png"; e.target.onerror = null; }}
-                            />
-                            <div className="p-6">
-                                <h3 className="font-bold text-xl mb-2">Mumbai</h3>
-                                <p className="text-gray-700 mb-4">Boulevard Towers, Level 12<br />Bandra Kurla Complex<br />Mumbai, 400051</p>
-                                <p className="text-gray-700">
-                                    <span className="font-semibold">Phone:</span> +91 22 4321 0987<br />
-                                    <span className="font-semibold">Email:</span> mumbai@boulevard.com
-                                </p>
-                            </div>
-                        </div>
-
-                        <div className="bg-white rounded-xl overflow-hidden shadow-md transform transition-all duration-300 hover:shadow-lg hover:-translate-y-1">
-                            <img
-                                src="/office-delhi.jpg"
-                                alt="Delhi Office"
-                                className="w-full h-48 object-cover"
-                                onError={(e) => { e.target.src = "/listing3.png"; e.target.onerror = null; }}
-                            />
-                            <div className="p-6">
-                                <h3 className="font-bold text-xl mb-2">Delhi</h3>
-                                <p className="text-gray-700 mb-4">Eco Boulevard, 8th Floor<br />Connaught Place<br />New Delhi, 110001</p>
-                                <p className="text-gray-700">
-                                    <span className="font-semibold">Phone:</span> +91 11 2345 6789<br />
-                                    <span className="font-semibold">Email:</span> delhi@boulevard.com
-                                </p>
-                            </div>
-                        </div>
-
-                        <div className="bg-white rounded-xl overflow-hidden shadow-md transform transition-all duration-300 hover:shadow-lg hover:-translate-y-1">
-                            <img
-                                src="/office-bangalore.jpg"
-                                alt="Bangalore Office"
-                                className="w-full h-48 object-cover"
-                                onError={(e) => { e.target.src = "/listing4.png"; e.target.onerror = null; }}
-                            />
-                            <div className="p-6">
-                                <h3 className="font-bold text-xl mb-2">Bangalore</h3>
-                                <p className="text-gray-700 mb-4">Green Valley Campus<br />Whitefield<br />Bangalore, 560066</p>
-                                <p className="text-gray-700">
-                                    <span className="font-semibold">Phone:</span> +91 80 4567 1234<br />
-                                    <span className="font-semibold">Email:</span> bangalore@boulevard.com
-                                </p>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                {/* FAQ Section */}
-                <div className={`bg-white p-8 rounded-xl shadow-lg mb-16 transition-all duration-1000 delay-900 ${animation ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-10'}`}>
-                    <h2 className="text-3xl font-semibold text-center mb-10 roboto-slab">Frequently Asked Questions</h2>
-
-                    <div className="space-y-4">
-                        {faqItems.map((item, index) => (
-                            <div key={index} className="border border-gray-200 rounded-lg overflow-hidden">
-                                <button
-                                    className="flex justify-between items-center w-full p-4 text-left bg-white hover:bg-gray-50 transition-colors duration-300"
-                                    onClick={() => toggleAccordion(index)}
-                                >
-                                    <h3 className="font-bold text-lg text-gray-800">{item.question}</h3>
-                                    <svg
-                                        className={`w-6 h-6 text-green-600 transform transition-transform duration-300 ${activeAccordion === index ? 'rotate-180' : 'rotate-0'}`}
-                                        fill="none"
-                                        viewBox="0 0 24 24"
-                                        stroke="currentColor"
-                                    >
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                                    </svg>
-                                </button>
-
-                                <div
-                                    className={`overflow-hidden transition-all duration-300 ${activeAccordion === index ? 'max-h-40' : 'max-h-0'
-                                        }`}
-                                >
-                                    <p className="p-4 bg-gray-50 text-gray-700">{item.answer}</p>
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                </div>
-
-                {/* Call to Action */}
-                <div className={`bg-green-50 p-10 rounded-xl text-center transition-all duration-1000 delay-1000 ${animation ? 'opacity-100 scale-100' : 'opacity-0 scale-95'}`}>
-                    <h2 className="text-3xl font-bold mb-4 text-gray-800 roboto-slab">Ready to Experience Boulevard?</h2>
-                    <p className="text-lg text-gray-700 mb-6 max-w-2xl mx-auto">
-                        Discover unique eco-friendly stays and create unforgettable memories with Boulevard.
-                    </p>
-                    <div className="flex flex-wrap justify-center gap-4">
-                        <a
-                            href="/listing"
-                            className="inline-block py-3 px-6 bg-green-600 text-white font-medium rounded-lg transition duration-300 hover:bg-green-700 transform hover:scale-105 hover:shadow-lg"
-                        >
-                            Browse Properties
-                        </a>
-                        <a
-                            href="/register"
-                            className="inline-block py-3 px-6 bg-white text-green-600 font-medium rounded-lg border border-green-600 transition duration-300 hover:bg-gray-50 transform hover:scale-105 hover:shadow-lg"
-                        >
-                            Become a Host
-                        </a>
-                    </div>
-                </div>
-            </div>
-        </div>
+            </main>
+        </>
     );
-};
-
-export default Contact;
+}
