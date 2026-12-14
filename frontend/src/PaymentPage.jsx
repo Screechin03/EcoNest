@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { FiArrowLeft, FiCheck, FiClock, FiLock, FiAlertCircle, FiMapPin, FiShield, FiRefreshCw } from 'react-icons/fi';
+import { FiArrowLeft, FiArrowRight, FiCheck, FiClock, FiLock, FiAlertCircle, FiMapPin, FiShield, FiRefreshCw, FiUserCheck, FiKey, FiCreditCard } from 'react-icons/fi';
 import { API_URL } from './config';
 import Seo from './components/Seo';
 import { formatINR } from './services/aiService';
@@ -94,6 +94,8 @@ export default function PaymentPage({ bookingId: propId }) {
     const at = status === 'done' ? 2 : 1;
     const expired = left && left.ms === 0;
     const l = booking?.listing || {};
+    const host = l.owner?.name ? l.owner.name.split(' ')[0] : 'your host';
+    const Host = host[0].toUpperCase() + host.slice(1);
     const perNight = booking ? Math.round(booking.price / details.nights) : 0;
 
     return (
@@ -143,6 +145,34 @@ export default function PaymentPage({ bookingId: propId }) {
 
                     <div className="mt-8 grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_380px] lg:gap-12">
                         <section className="min-w-0 space-y-8">
+                            {status === 'done' && (
+                                <section aria-labelledby="next" className="overflow-hidden rounded-2xl border border-forest-200 bg-white">
+                                    <div className="bg-forest-900 px-5 py-5 text-white sm:px-6">
+                                        <p className="eyebrow text-forest-200">Next step · 2 minutes</p>
+                                        <h2 id="next" className="mt-1.5 font-display text-[1.5rem] font-medium leading-tight sm:text-[1.75rem]">Skip the front desk</h2>
+                                        <p className="mt-1.5 max-w-xl text-[15px] text-white/80">Send {host} a photo of each adult’s ID now. {Host} checks them before you arrive{l.selfCheckIn?.enabled ? ', and you let yourself in.' : ', so check-in takes a minute.'}</p>
+                                    </div>
+                                    <ol className="divide-y divide-ink/10">
+                                        {[
+                                            [<FiCreditCard key="1" />, 'Upload your IDs', 'Masked Aadhaar, passport, driving licence or voter ID. A phone photo is fine.', 'now'],
+                                            [<FiUserCheck key="2" />, `${Host} verifies them`, 'You get an email when they’re approved, or if a photo needs redoing.', 'before you arrive'],
+                                            [<FiKey key="3" />, l.selfCheckIn?.enabled ? 'Let yourself in' : 'Walk straight in', l.selfCheckIn?.enabled ? 'Your trip page shows how to get in from the morning of check-in.' : `${Host} already knows who’s coming. Bring the same IDs.`, fmt(booking.startDate)],
+                                        ].map(([icon, t, d, when], i) => (
+                                            <li key={t} className="flex gap-4 px-5 py-4 sm:px-6">
+                                                <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full ${i === 0 ? 'bg-clay-600 text-white' : 'bg-sand-100 text-forest-800'}`}>{icon}</span>
+                                                <div className="min-w-0 flex-1">
+                                                    <p className="flex flex-wrap items-baseline justify-between gap-x-3 text-[15px] font-medium">{t}<span className="text-[12px] font-normal uppercase tracking-wide text-ink-muted">{when}</span></p>
+                                                    <p className="mt-0.5 text-sm leading-relaxed text-ink-muted">{d}</p>
+                                                </div>
+                                            </li>
+                                        ))}
+                                    </ol>
+                                    <div className="flex flex-col gap-2 border-t border-ink/10 bg-sand-50 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+                                        <p className="flex items-center gap-1.5 text-[13px] text-ink-muted"><FiLock size={12} /> Only {host} sees them. Deleted 30 days after checkout.</p>
+                                        <Link to={`/booking/${booking._id}/check-in`} className="btn-accent">Start pre check-in <FiArrowRight /></Link>
+                                    </div>
+                                </section>
+                            )}
                             <div className="overflow-hidden rounded-2xl border border-ink/10 bg-white">
                                 <div className="grid sm:grid-cols-[220px_minmax(0,1fr)]">
                                     <div className="aspect-[16/10] bg-sand-100 sm:aspect-auto sm:h-full">
@@ -181,7 +211,7 @@ export default function PaymentPage({ bookingId: propId }) {
                                     {[
                                         [<FiRefreshCw key="r" />, 'Free cancellation', 'Cancel from Trips before check-in and the full amount goes back to you.'],
                                         [<FiShield key="s" />, 'Paid securely', 'Razorpay handles the payment. Boulevard never sees your card.'],
-                                        [<FiClock key="c" />, 'Times', 'Check in after 2 pm, check out by 11 am. Bring a government ID.'],
+                                        [<FiClock key="c" />, 'Times', status === 'done' ? 'Check in after 2 pm, check out by 11 am. Bring the IDs you send.' : 'Check in after 2 pm, check out by 11 am. Bring a government ID.'],
                                     ].map(([icon, t, d]) => (
                                         <li key={t} className="rounded-xl border border-ink/10 bg-white p-4">
                                             <span className="grid h-8 w-8 place-items-center rounded-full bg-sand-100 text-forest-800">{icon}</span>
@@ -199,8 +229,9 @@ export default function PaymentPage({ bookingId: propId }) {
                                     <span className="grid h-12 w-12 place-items-center rounded-full bg-forest-900 text-white"><FiCheck size={22} /></span>
                                     <p className="mt-4 font-display text-2xl font-medium">Paid {formatINR(booking.groupTotal || booking.price)}</p>
                                     <p className="mt-1 text-sm text-forest-900">Booking ref <span className="font-mono">{String(booking._id).slice(-8).toUpperCase()}</span></p>
-                                    <Link to={`/booking/${booking._id}`} className="btn-primary btn-lg mt-6 w-full">See your trip</Link>
-                                    <Link to="/my-bookings" className="btn-ghost mt-2 w-full">All trips</Link>
+                                    <Link to={`/booking/${booking._id}/check-in`} className="btn-primary btn-lg mt-6 w-full">Start pre check-in</Link>
+                                    <Link to={`/booking/${booking._id}`} className="btn-ghost mt-2 w-full">See your trip</Link>
+                                    <p className="mt-3 text-center text-[12px] text-forest-900/70">You can also do it later from Trips. We’ll remind you 2 days before.</p>
                                 </div>
                             ) : (
                                 <div className="overflow-hidden rounded-2xl border border-ink/10 bg-white">
