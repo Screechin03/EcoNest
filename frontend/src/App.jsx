@@ -20,6 +20,8 @@ const PropertyDetails = lazy(() => import('./PropertyDetails.jsx'))
 const MyBookings = lazy(() => import('./MyBookings.jsx'))
 const BookingDetails = lazy(() => import('./BookingDetails.jsx'))
 const StayReview = lazy(() => import('./StayReview.jsx'))
+const PreCheckIn = lazy(() => import('./PreCheckIn.jsx'))
+const CheckInReview = lazy(() => import('./CheckInReview.jsx'))
 const OwnerBookings = lazy(() => import('./OwnerBookings.jsx'))
 const BookingSummary = lazy(() => import('./BookingSummary.jsx'))
 const CitiesPage = lazy(() => import('./CitiesPage.jsx'))
@@ -103,6 +105,16 @@ function App() {
                 <Route path="/booking/:id" element={
                   <ProtectedRoute>
                     <BookingDetails />
+                  </ProtectedRoute>
+                } />
+                <Route path="/booking/:id/check-in" element={
+                  <ProtectedRoute>
+                    <PreCheckIn />
+                  </ProtectedRoute>
+                } />
+                <Route path="/hosting/check-in/:bookingId" element={
+                  <ProtectedRoute>
+                    <CheckInReview />
                   </ProtectedRoute>
                 } />
                 <Route path="/review/:bookingId" element={

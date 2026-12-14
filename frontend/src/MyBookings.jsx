@@ -23,7 +23,7 @@ function Section({ title, count, action, children }) {
 }
 
 /** The trip that's coming up, told as a countdown on its own photo. */
-function NextTrip({ b, now, api, onCancelled }) {
+function NextTrip({ b, now, api, onCancelled, checkin = 'not_started' }) {
     const l = b.listing;
     const start = new Date(b.startDate), end = new Date(b.endDate);
     const here = start <= now;
@@ -32,7 +32,6 @@ function NextTrip({ b, now, api, onCancelled }) {
     const small = here ? `Checkout ${fmt(end, { weekday: 'long' })}, by 11 am` : days <= 1 ? 'Check-in after 2 pm' : `until ${l.city || 'check-in'}`;
     const ready = [
         ['Paid and confirmed', true],
-        ['Bring a government ID', null],
         [`Check in ${fmt(start, { weekday: "short" })}`, here],
     ];
     return (
@@ -84,10 +83,24 @@ function NextTrip({ b, now, api, onCancelled }) {
                             </li>
                         ))}
                         <li className="flex items-start gap-3">
+                            <span aria-hidden className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border ${checkin === 'approved' ? 'border-forest-800 bg-forest-800 text-white' : checkin === 'submitted' ? 'border-forest-800 bg-white' : checkin === 'changes_requested' ? 'border-clay-600 bg-clay-50' : 'border-ink/25 bg-white'}`}>
+                                {checkin === 'approved' ? <FiCheck size={11} strokeWidth={3} /> : checkin === 'submitted' ? <span className="h-2 w-2 rounded-full bg-forest-800" /> : null}
+                            </span>
+                            <span className={checkin === 'approved' ? 'text-ink' : checkin === 'changes_requested' ? 'text-clay-800' : 'text-ink-soft'}>
+                                {{ approved: 'IDs approved by your host', submitted: 'IDs sent, waiting for your host', changes_requested: 'Your host needs a new ID photo' }[checkin] || 'Pre check-in: add everyone’s ID'}
+                            </span>
+                        </li>
+                        <li className="flex items-start gap-3">
                             <span aria-hidden className="mt-0.5 h-5 w-5 shrink-0 rounded-full border border-ink/25 bg-white" />
                             <span className="text-ink-soft">Host details are on the <Link to={`/booking/${b._id}`} className="link">trip page</Link></span>
                         </li>
                     </ul>
+                    {checkin !== 'approved' && checkin !== 'submitted' && (
+                        <Link to={`/booking/${b._id}/check-in`} className={`${checkin === 'changes_requested' ? 'btn-accent' : 'btn-primary'} mt-5 w-full`}>
+                            {checkin === 'changes_requested' ? 'Update your ID' : 'Start pre check-in'}
+                        </Link>
+                    )}
+                    {checkin === 'not_started' && <p className="mt-2 text-center text-[12px] text-ink-muted">2 minutes. Walk straight in on arrival.</p>}
                 </aside>
             </div>
         </article>
@@ -110,6 +123,7 @@ export default function MyBookings() {
     const now = useNow(1000);
     const [bookings, setBookings] = useState(null);
     const [needsFeedback, setNeedsFeedback] = useState(new Set());
+    const [checkins, setCheckins] = useState({});
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
     const [showCancelled, setShowCancelled] = useState(false);
@@ -117,6 +131,7 @@ export default function MyBookings() {
     useEffect(() => {
         api('/bookings').then(setBookings).catch((e) => setError(e.message));
         api('/feedback/pending').then((xs) => setNeedsFeedback(new Set(xs.map((b) => String(b._id))))).catch(() => {});
+        api('/checkin/mine').then(setCheckins).catch(() => {});
     }, [api]);
 
     const groups = useMemo(() => {
@@ -224,7 +239,7 @@ export default function MyBookings() {
 
                 {next && (
                     <Section title={new Date(next.startDate) <= now ? 'Right now' : 'Coming up'} count={groups.upcoming.length > 1 ? groups.upcoming.length : null}>
-                        <NextTrip b={next} now={now} api={api} onCancelled={onCancelled} />
+                        <NextTrip b={next} now={now} api={api} onCancelled={onCancelled} checkin={checkins[String(next._id)]} />
                         {later.length > 0 && (
                             <>
                                 <h3 className="mt-10 text-[13px] font-medium uppercase tracking-[0.12em] text-ink-muted">Also booked</h3>

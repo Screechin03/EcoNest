@@ -59,7 +59,7 @@ router.post(
             console.log(req.files);
 
             // Server-managed fields can't be set by the client
-            const { isPopular, bookingVersion, owner, _id, createdAt, updatedAt, ...fields } = req.body;
+            const { isPopular, bookingVersion, owner, _id, createdAt, updatedAt, selfCheckIn, ...fields } = req.body;
             const listing = new listingSchema({
                 ...fields,
                 images,
@@ -256,7 +256,7 @@ router.put(
         if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
         try {
-            const { owner, _id, createdAt, updatedAt, isPopular, bookingVersion, ...updates } = req.body; // server-managed fields stay server-managed
+            const { owner, _id, createdAt, updatedAt, isPopular, bookingVersion, selfCheckIn, ...updates } = req.body; // server-managed fields stay server-managed; self check-in has its own encrypted endpoint
             const before = await listingSchema.findById(req.params.id).select('price beds coLiving').lean();
             const listing = await listingSchema.findByIdAndUpdate(req.params.id, updates, { new: true, runValidators: true });
             if (!listing) return res.status(404).json({ error: 'Listing not found' });

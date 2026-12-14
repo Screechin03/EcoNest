@@ -45,6 +45,8 @@ export async function cancelBooking(bookingId, { by, actorId }) {
     if (!won) throw new BookingError('This booking changed a moment ago. Refresh and try again.', 409, 'conflict');
 
     await bookingsReleased([won], by === 'host' ? 'rejected' : 'cancelled');  // Stay Radar offers the dates to the next guest
+    // A cancelled stay needs no IDs: delete any the guest sent, now rather than in 30 days
+    await import('../checkin/service.js').then((m) => m.purgeBooking(won._id)).catch((err) => logger.error('checkin.purge_on_cancel_failed', { bookingId: String(won._id), error: err.message }));
     const refunded = paid ? await issueRefund(booking.paymentId, [won], by === 'host' ? 'host_cancelled' : 'guest_cancelled') : null;
     const refund = paid ? { amount: booking.price || 0, status: refunded ? 'done' : 'due' } : null;
 

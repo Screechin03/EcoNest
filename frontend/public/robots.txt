@@ -4,6 +4,7 @@ Disallow: /my-bookings
 Disallow: /owner-bookings
 Disallow: /booking/
 Disallow: /review/
+Disallow: /hosting/
 Disallow: /booking-summary
 Disallow: /createListing
 Disallow: /login-test.html

@@ -30,3 +30,6 @@ dist-ssr
 .env.fixed
 .env.backup
 *.env
+
+# Identity documents uploaded in local development
+backend/.private-uploads/

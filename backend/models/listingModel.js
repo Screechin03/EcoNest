@@ -17,6 +17,12 @@ const listingSchema = new mongoose.Schema({
     baths: { type: Number, default: 1 },
     area_size: { type: String }, // Format like "5×7 m²" (renamed from area to avoid conflict)
     isPopular: { type: Boolean, default: false }, // Flag for popular listings
+    // Self check-in: arrival instructions (door code, key box, wifi), encrypted, shown to a guest only once the host approves their IDs
+    selfCheckIn: {
+        enabled: { type: Boolean, default: false },
+        instructions: { type: String, select: false },
+        updatedAt: { type: Date },
+    },
     // Co-living: the host lets guests book single rooms; the rest stay open to others
     coLiving: {
         enabled: { type: Boolean, default: false },

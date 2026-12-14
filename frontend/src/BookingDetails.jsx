@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { FiArrowLeft, FiArrowRight, FiCheck, FiClock, FiCopy, FiPrinter } from 'react-icons/fi';
+import { FiArrowLeft, FiArrowRight, FiCheck, FiClock, FiCopy, FiKey, FiPrinter } from 'react-icons/fi';
+import { StatusChip } from './components/checkin';
 import Seo from './components/Seo';
 import { fmt, nights, what, place, useApi, useNow, Photo, CancelControl } from './components/trip';
 import { formatINR } from './services/aiService';
@@ -77,10 +78,12 @@ export default function BookingDetails() {
     const [booking, setBooking] = useState(null);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
+    const [checkin, setCheckin] = useState(null);
 
     useEffect(() => {
         let live = true;
         api(`/bookings/${id}`).then((b) => live && setBooking(b)).catch((e) => live && setError(e.message));
+        api(`/checkin/${id}`).then((c) => live && setCheckin(c)).catch(() => {});
         return () => { live = false; };
     }, [api, id]);
 
@@ -136,6 +139,13 @@ export default function BookingDetails() {
 
                     <div className="mt-8 grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-12">
                         <div className="min-w-0 space-y-10">
+                            {checkin?.role === 'guest' && checkin.instructions?.state === 'open' && (
+                                <section aria-labelledby="arrive" className="rounded-xl border border-forest-200 bg-forest-50 p-5 sm:p-6">
+                                    <h2 id="arrive" className="flex items-center gap-2 font-display text-[1.3rem] font-medium text-forest-900"><FiKey size={18} /> How to get in</h2>
+                                    <p className="mt-3 whitespace-pre-line text-[15px] leading-relaxed text-forest-900">{checkin.instructions.text}</p>
+                                    <p className="mt-4 text-[13px] text-forest-800">Only for you and your group. Please don’t share it.</p>
+                                </section>
+                            )}
                             <div className="aspect-[16/9] overflow-hidden rounded-xl bg-sand-100">
                                 <Photo listing={l} />
                             </div>
@@ -179,6 +189,27 @@ export default function BookingDetails() {
                                 <div className="rounded-xl border border-clay-200 bg-clay-50 p-5 print:hidden">
                                     <p className="flex items-center gap-2 text-sm text-clay-800"><FiClock size={15} /> Held for <span className="font-semibold num">{mm}</span></p>
                                     <Link to={`/checkout/${booking._id}`} className="btn-primary mt-4 w-full justify-center">Pay {formatINR(booking.price)}</Link>
+                                </div>
+                            )}
+
+                            {checkin?.role === 'guest' && booking.status === 'confirmed' && new Date(booking.endDate) > now && (
+                                <div className={`rounded-xl border p-5 print:hidden ${checkin.checkIn.status === 'changes_requested' ? 'border-clay-200 bg-clay-50' : 'border-ink/10 bg-white'}`}>
+                                    <div className="flex items-center justify-between gap-3">
+                                        <p className="font-medium">Pre check-in</p>
+                                        <StatusChip status={checkin.checkIn.status} />
+                                    </div>
+                                    <p className="mt-2 text-sm text-ink-soft">
+                                        {{
+                                            approved: checkin.instructions?.state === 'later' ? 'Approved. How to get in appears here on the morning of check-in.' : 'Approved. Bring the same IDs with you.',
+                                            submitted: 'Your host is checking your IDs. You’ll get an email when they’re approved.',
+                                            changes_requested: `Your host asked: “${checkin.checkIn.reviewNote || 'Please send a new photo.'}”`,
+                                        }[checkin.checkIn.status] || 'Add everyone’s ID now and your host can clear you before you arrive. Two minutes.'}
+                                    </p>
+                                    {checkin.checkIn.status !== 'approved' && (
+                                        <Link to={`/booking/${booking._id}/check-in`} className={`mt-4 w-full justify-center ${checkin.checkIn.status === 'not_started' ? 'btn-primary' : checkin.checkIn.status === 'changes_requested' ? 'btn-accent' : 'btn-secondary'}`}>
+                                            {{ submitted: 'See what you sent', changes_requested: 'Update your ID' }[checkin.checkIn.status] || 'Start pre check-in'}
+                                        </Link>
+                                    )}
                                 </div>
                             )}
 

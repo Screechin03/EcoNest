@@ -37,6 +37,7 @@ const { default: mediaRoutes } = await import('./routes/mediaRoutes.js');
 const { default: radarRoutes } = await import('./routes/radarRoutes.js');
 const { default: feedbackRoutes } = await import('./routes/feedbackRoutes.js');
 const { default: scoreRoutes } = await import('./routes/scoreRoutes.js');
+const { default: checkinRoutes } = await import('./routes/checkinRoutes.js');
 const { startMailWorker } = await import('./services/mail/worker.js');
 const { startRadarWorker } = await import('./services/radar/worker.js');
 const { releaseExpiredHolds, reconcileOpenOrders, retryDueRefunds } = await import('./services/booking/janitor.js');
@@ -132,6 +133,7 @@ app.use('/api/media', mediaRoutes);
 app.use('/api/radar', radarRoutes);
 app.use('/api/feedback', feedbackRoutes);
 app.use('/api/scores', scoreRoutes);
+app.use('/api/checkin', checkinRoutes);
 
 app.use((err, req, res, next) => {
     const status = err.status || 500;
@@ -153,12 +155,15 @@ cron.schedule('* * * * *', async () => {
     }
 });
 
-// Hourly: ask guests who checked out today how their stay went.
+// Hourly: ask guests who checked out today how their stay went; pre check-in reminders; delete old ID images.
 cron.schedule('17 * * * *', async () => {
     if (!isDbReady()) return;
     try {
         const { requestStayReviews } = await import('./services/booking/reviewRequests.js');
         await requestStayReviews();
+        const checkin = await import('./services/checkin/service.js');
+        await checkin.remind();          // pre check-in nudges to guests (48 h out) and hosts (24 h out)
+        await checkin.purgeExpired();    // ID images go 30 days after checkout
     } catch (error) {
         logger.error('Error sending review requests', { error: error.message });
     }

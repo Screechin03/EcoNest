@@ -180,6 +180,28 @@ Per-page `<title>`/meta/canonical/OG via `<Seo>`, JSON-LD (WebSite SearchAction,
 - The review page saves two things. The **public review** (stars and text) shows on the listing. The **private feedback** (overall, seven aspects, "would you return", problems, a note) is never shown to the host.
 - The scorer weights private feedback above public stars. Its ablation showed private feedback is the signal that matters most (ρ drops from 0.738 to 0.604 without it). More post-stay answers are the cheapest way to improve the score.
 
+## 16. Pre check-in
+
+Guests send their government IDs before arrival; the host checks them and can let the guest in without being there.
+
+- **Guest** (`/booking/:id/check-in`): one card per adult with name, ID type (masked Aadhaar, passport, driving licence, voter ID), the last 4 characters, and front and back photos or a PDF. Foreign guests must use a passport and give a nationality. The guest also picks an arrival window and ticks a consent box.
+- **Host** (`/hosting/check-in/:bookingId`): sees each ID, a hint when the name doesn't match the booking, and a Form C reminder for foreign guests. The host can **Approve** or **Ask for a new photo** with a note. The Hosting page shows an "IDs to review" banner and a status on every upcoming stay.
+- **Self check-in**: each home can store arrival instructions (key box code, flat, wifi), encrypted with AES-256-GCM (`lib/seal.js`). They never appear in the listing API. A guest sees them on the trip page only when their IDs are approved, from the morning of check-in until 12 hours after checkout.
+- **Emails**: the booking confirmation links to pre check-in. The host is emailed on every submission. The guest is emailed on approval or a request for a new photo. An hourly cron reminds the guest 48 hours before check-in and the host 24 hours before if IDs are still waiting. Each email is sent once (claimed fields and dedupe keys).
+
+**Privacy**
+
+| Rule | How |
+|---|---|
+| Who can see an ID | Only the booking's guest and the home's owner. Anyone else gets a 404, so they can't learn the booking exists. |
+| Storage | Cloudinary `authenticated` (private) assets. The API fetches each one with a short signed URL and streams it back, so the browser never gets a storage URL. Without Cloudinary, production refuses uploads (503). Development stores files in `backend/.private-uploads/` (git-ignored). |
+| Leaks | Every image is served with the booking reference and date written across it. Every view is logged (who, when, which file). Responses are `no-store`. |
+| Files | Type checked from the file's bytes (JPEG, PNG, WebP, HEIC, PDF), 8 MB each, rate limited. |
+| Deletion | Images are deleted 30 days after checkout (hourly cron) or as soon as the booking is cancelled. The register (names, ID types, last 4 characters) is kept. |
+| Aadhaar | The guest page asks for the masked Aadhaar only, as UIDAI advises. |
+
+`DATA_ENCRYPTION_KEY` encrypts the instructions. If it's unset, the key comes from `JWT_SECRET`, so **set `DATA_ENCRYPTION_KEY` before you rotate `JWT_SECRET`**, or hosts must re-enter their instructions (the page says so when this happens).
+
 ## Tests
 
 `cd backend && npm test` runs 34 unit tests: BM25, query parsing, caches, rate limiter, insights, room inventory, date parsing, Razorpay signatures, OTP hashing, mail backoff and Stay Radar matching (date windows, overlap, budget, capacity).

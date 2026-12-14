@@ -120,14 +120,16 @@ export function bookingConfirmedEmail({ guest = {}, host = {}, listing, booking 
             `Check-in: ${day(booking.startDate)}, after 2 pm`, `Checkout: ${day(booking.endDate)}, by 11 am`,
             `Stay: ${nightsOf(booking)} nights, ${whatOf(booking)}`, `Paid: ${inr(booking.price)}`, `Booking ref: ${ref(booking)}`,
             host.name ? `Your host: ${host.name}${host.email ? ` (${host.email})` : ''}` : '',
-            '', 'Bring a government ID for check-in.', `Trip details: ${site()}/booking/${booking._id}`,
+            '', `Skip the front desk: add each adult's government ID before you arrive: ${site()}/booking/${booking._id}/check-in`, `Trip details: ${site()}/booking/${booking._id}`,
             `Plans changed? Cancel from Trips for a full refund: ${site()}/my-bookings`,
         ].filter((x) => x !== '').join('\n'),
         html: layout("You're booked", `
 ${p(`Hi ${esc(first(guest.name))}, your stay is confirmed and paid. Here is everything you need for the day you arrive.`)}
 ${card(listing.title, stayRows(booking, listing), ['Paid', inr(booking.price)])}
 ${host.name ? p(`Your host is <strong>${esc(host.name)}</strong>${host.email ? `, at <a href="mailto:${esc(host.email)}" style="color:#2F6E4D">${esc(host.email)}</a>` : ''}. Bring a government ID for check-in.`) : ''}
-${button(`${site()}/booking/${booking._id}`, 'Trip details')}
+${p(`<strong>Skip the front desk:</strong> add each adult’s government ID now and your host can clear you before you arrive. It takes two minutes.`)}
+${button(`${site()}/booking/${booking._id}/check-in`, 'Start pre check-in')}
+<p style="margin:10px 0 0"><a href="${site()}/booking/${booking._id}" style="color:#2F6E4D;font-size:14px">Trip details</a></p>
 ${note(`Plans changed? Cancel from <a href="${site()}/my-bookings" style="color:#2F6E4D">Trips</a> and the full amount goes back to your original payment method.`)}`),
     };
 }
@@ -210,5 +212,68 @@ ${p(`Hi ${esc(first(guest.name))}, we hope ${esc(placeOf(listing) || 'the trip')
 ${card(listing.title, [['Stayed', `${day(booking.startDate)} → ${day(booking.endDate)}`], ['Booking ref', ref(booking)]])}
 ${button(url(), 'Write your review')}
 ${note('Your public review appears on the listing with your first name. Anything you mark private is seen only by Boulevard: it never reaches the host, and it counts toward the home’s Fidelity score.')}`),
+    };
+}
+
+/* Pre check-in */
+const checkinUrl = (b) => `${site()}/booking/${b._id}/check-in`;
+const reviewIdsUrl = (b) => `${site()}/hosting/check-in/${b._id}`;
+const stayLine = (b) => `${day(b.startDate)} → ${day(b.endDate)}`;
+
+export function checkinReminderGuestEmail({ guest = {}, listing, booking }) {
+    return {
+        subject: `Pre check-in for ${listing.title}: 2 minutes`,
+        text: `Hi ${first(guest.name)}, your stay at ${listing.title} starts ${day(booking.startDate)}. Add a photo of each adult's government ID now so your host can clear you before you arrive and you can walk straight in: ${checkinUrl(booking)}`,
+        html: layout('Skip the front desk', `
+${p(`Hi ${esc(first(guest.name))}, your stay at <strong>${esc(listing.title)}</strong> starts ${esc(day(booking.startDate))}. Add a photo of each adult’s government ID now, and your host can clear you before you arrive.`)}
+${card(listing.title, [['Stay', stayLine(booking)], ['Booking ref', ref(booking)]])}
+${button(checkinUrl(booking), 'Start pre check-in')}
+${note('IDs are seen only by your host, with your booking reference written across them, and are deleted 30 days after checkout. For Aadhaar, upload the masked version from the UIDAI website.')}`),
+    };
+}
+
+export function checkinSubmittedHostEmail({ host = {}, guest = {}, listing, booking, adults, resubmitted }) {
+    const who = `${first(guest.name)}${adults > 1 ? ` and ${adults - 1} other${adults > 2 ? 's' : ''}` : ''}`;
+    return {
+        subject: `${resubmitted ? 'New IDs' : 'IDs'} to review: ${first(guest.name)}, ${day(booking.startDate)}`,
+        text: `Hi ${first(host.name)}, ${who} sent ${resubmitted ? 'updated ' : ''}government IDs for ${listing.title} (${stayLine(booking)}). Review them before they arrive: ${reviewIdsUrl(booking)}`,
+        html: layout(resubmitted ? 'Updated IDs to review' : 'IDs ready to review', `
+${p(`Hi ${esc(first(host.name))}, ${esc(who)} sent ${resubmitted ? 'updated ' : ''}government IDs for their stay. Check that the names match and the photos are clear, then approve so they can check in without waiting for you.`)}
+${card(listing.title, [['Guest', guest.name || 'Guest'], ['Adults', String(adults || 1)], ['Stay', stayLine(booking)], ['Booking ref', ref(booking)]])}
+${button(reviewIdsUrl(booking), 'Review IDs')}
+${note('For guests from outside India, remember to submit Form C to the FRRO within 24 hours of arrival.')}`),
+    };
+}
+
+export function checkinReminderHostEmail({ host = {}, guest = {}, listing, booking }) {
+    return {
+        subject: `${first(guest.name)} arrives ${day(booking.startDate)}: IDs waiting`,
+        text: `Hi ${first(host.name)}, ${first(guest.name)}'s IDs for ${listing.title} are still waiting for your review, and they arrive ${day(booking.startDate)}: ${reviewIdsUrl(booking)}`,
+        html: layout('IDs still waiting', `
+${p(`Hi ${esc(first(host.name))}, ${esc(first(guest.name))} arrives at <strong>${esc(listing.title)}</strong> on ${esc(day(booking.startDate))} and their IDs are still waiting for you. If they aren’t approved, ${esc(first(guest.name))} checks in the usual way, in person.`)}
+${button(reviewIdsUrl(booking), 'Review IDs')}`),
+    };
+}
+
+export function checkinApprovedEmail({ guest = {}, listing, booking, selfCheckIn }) {
+    return {
+        subject: `You're cleared for check-in: ${listing.title}`,
+        text: `Hi ${first(guest.name)}, your host approved your IDs for ${listing.title}. ${selfCheckIn ? `Arrival instructions appear on your trip page from the morning of ${day(booking.startDate)}.` : 'Your host will meet you or share arrival details.'} ${site()}/booking/${booking._id}`,
+        html: layout('You’re cleared for check-in', `
+${p(`Hi ${esc(first(guest.name))}, your host approved your IDs for <strong>${esc(listing.title)}</strong>. ${selfCheckIn ? `Your arrival instructions (how to get in, wifi and the rest) appear on your trip page from the morning of ${esc(day(booking.startDate))}.` : 'Your host will meet you or share arrival details.'}`)}
+${card(listing.title, [['Check-in', `${day(booking.startDate)}, after 2 pm`], ['Booking ref', ref(booking)]])}
+${button(`${site()}/booking/${booking._id}`, 'Trip details')}`),
+    };
+}
+
+export function checkinChangesEmail({ guest = {}, listing, booking, note: why }) {
+    return {
+        subject: `Your host needs a new ID photo: ${listing.title}`,
+        text: `Hi ${first(guest.name)}, your host for ${listing.title} asked for a new ID photo${why ? `: "${why}"` : '.'} Update it here: ${checkinUrl(booking)}`,
+        html: layout('One more photo, please', `
+${p(`Hi ${esc(first(guest.name))}, your host for <strong>${esc(listing.title)}</strong> asked for a new ID photo before you arrive.`)}
+${why ? `<blockquote style="margin:0 0 16px;padding:12px 16px;border-left:3px solid #C96A3B;background:#FBF9F4;color:#1C2321">${esc(why)}</blockquote>` : ''}
+${button(checkinUrl(booking), 'Update your IDs')}
+${note('Photos you don’t replace are kept, so you only need to send the one that was unclear.')}`),
     };
 }

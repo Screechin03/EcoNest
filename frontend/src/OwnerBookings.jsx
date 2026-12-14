@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FiArrowRight, FiChevronDown, FiClock } from 'react-icons/fi';
+import { FiArrowRight, FiChevronDown, FiClock, FiKey, FiLock } from 'react-icons/fi';
+import { StatusChip } from './components/checkin';
 import Seo from './components/Seo';
 import { FidelityBadge } from './components/FidelityScore';
 import { DAY, range, nights, what, place, useApi, useNow, Photo } from './components/trip';
@@ -34,7 +35,7 @@ function HostCancelPanel({ booking, api, onDone, onClose }) {
     );
 }
 
-function BookingRow({ b, api, onChange, now, kind }) {
+function BookingRow({ b, api, onChange, now, kind, checkin }) {
     const [confirming, setConfirming] = useState(false);
     const left = b.holdExpiresAt ? Math.max(0, new Date(b.holdExpiresAt) - now) : null;
     const days = Math.ceil((new Date(b.startDate) - now) / DAY);
@@ -49,6 +50,12 @@ function BookingRow({ b, api, onChange, now, kind }) {
                     {kind === 'cancelled' && <span className="ml-2 text-[13px] font-normal text-ink-muted">{b.cancelledBy === 'host' ? 'Cancelled by you' : b.cancelledBy === 'system' ? 'Released' : 'Guest cancelled'}</span>}
                 </p>
                 <p className="text-sm text-ink-muted">{range(b)} · {nights(b)} night{nights(b) > 1 ? 's' : ''} · {what(b)}</p>
+                {kind === 'upcoming' && (
+                    <p className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <StatusChip status={checkin || 'not_started'} host />
+                        {checkin && checkin !== 'not_started' && <Link to={`/hosting/check-in/${b._id}`} className="text-[13px] font-medium text-forest-800 hover:underline">{checkin === 'submitted' ? 'Review IDs' : 'See IDs'}</Link>}
+                    </p>
+                )}
                 {kind !== 'cancelled' && b.user?.email && b.status === 'confirmed' && <a href={`mailto:${b.user.email}`} className="text-sm text-forest-800 hover:underline">{b.user.email}</a>}
             </div>
             <div className="col-start-2 flex items-center gap-4 sm:col-start-auto sm:justify-end">
@@ -73,6 +80,52 @@ function Group({ title, items, children, collapsed = false }) {
             </button>
             {open && <ul className="divide-y divide-ink/10">{children}</ul>}
         </section>
+    );
+}
+
+/** Arrival instructions for one home, released to a guest only after their IDs are approved. */
+function SelfCheckInPanel({ home, api }) {
+    const [d, setD] = useState(null);
+    const [text, setText] = useState('');
+    const [on, setOn] = useState(false);
+    const [state, setState] = useState({ status: 'idle', error: '' });
+    useEffect(() => {
+        let live = true;
+        setD(null); setState({ status: 'idle', error: '' });
+        api(`/checkin/listing/${home._id}/self-checkin`).then((x) => { if (!live) return; setD(x); setText(x.instructions); setOn(x.enabled); }).catch(() => live && setD({ enabled: false, instructions: '' }));
+        return () => { live = false; };
+    }, [api, home._id]);
+    if (!d) return <div className="h-40 animate-pulse rounded-xl bg-sand-100" />;
+    const dirty = text !== d.instructions || on !== d.enabled;
+    const save = async () => {
+        setState({ status: 'saving', error: '' });
+        try { const x = await api(`/checkin/listing/${home._id}/self-checkin`, { method: 'PUT', body: JSON.stringify({ enabled: on, instructions: text }) }); setD(x); setText(x.instructions); setOn(x.enabled); setState({ status: 'saved', error: '' }); }
+        catch (e) { setState({ status: 'error', error: e.message }); }
+    };
+    return (
+        <div className="rounded-xl border border-ink/10 bg-white p-5">
+            <div className="flex items-center justify-between gap-3">
+                <p className="flex items-center gap-2 font-medium"><FiKey size={15} /> Self check-in</p>
+                <label className="relative inline-flex cursor-pointer items-center">
+                    <input type="checkbox" className="peer sr-only" checked={on} onChange={(e) => setOn(e.target.checked)} aria-label="Offer self check-in" />
+                    <span className="h-6 w-11 rounded-full bg-ink/15 transition peer-checked:bg-forest-800 peer-focus-visible:ring-2 peer-focus-visible:ring-forest-700/30" />
+                    <span className="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition peer-checked:translate-x-5" />
+                </label>
+            </div>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-ink-muted">Guests see this on their trip page only after you approve their IDs, from the morning of check-in.</p>
+            {d.unreadable && <p className="mt-2 text-[13px] text-clay-700">The saved instructions couldn’t be read (the server key changed). Please enter them again.</p>}
+            {on && (
+                <textarea className="input mt-3 min-h-[120px] text-sm" maxLength={2000} value={text} onChange={(e) => setText(e.target.value)}
+                    placeholder={'Key box by the gate, code 4821.\nFlat 3B, second floor, lift on the left.\nWifi: Marina-Guest / sea-breeze-22'} />
+            )}
+            <p className="mt-2 flex items-center gap-1.5 text-[12px] text-ink-muted"><FiLock size={11} /> Stored encrypted. Change the code between guests.</p>
+            {state.status === 'error' && <p role="alert" className="mt-2 text-sm text-clay-700">{state.error}</p>}
+            {(dirty || state.status === 'saved') && (
+                <button type="button" className="btn-primary mt-3 w-full" disabled={!dirty || state.status === 'saving' || (on && !text.trim())} onClick={save}>
+                    {state.status === 'saving' ? 'Saving…' : !dirty ? 'Saved' : 'Save'}
+                </button>
+            )}
+        </div>
     );
 }
 
@@ -150,16 +203,18 @@ export default function OwnerBookings() {
     const [selected, setSelected] = useState(null);
     const [error, setError] = useState('');
     const [tick, setTick] = useState(0);
+    const [checkins, setCheckins] = useState({});
 
     useEffect(() => {
         let live = true;
         (async () => {
             try {
                 const me = JSON.parse(localStorage.getItem('user') || '{}');
-                const [list, mine] = await Promise.all([api(`/listings/host/${me.id || me._id}`), api('/scores/host/mine').catch(() => [])]);
+                const [list, mine, ci] = await Promise.all([api(`/listings/host/${me.id || me._id}`), api('/scores/host/mine').catch(() => []), api('/checkin/host').catch(() => ({ statuses: {} }))]);
                 const per = await Promise.all(list.map((l) => api(`/bookings/listing/${l._id}`).catch(() => [])));
                 if (!live) return;
                 setHomes(list);
+                setCheckins(ci.statuses || {});
                 setScores(Object.fromEntries(mine.map((m) => [String(m.listing), m.score])));
                 setBookings(Object.fromEntries(list.map((l, i) => [l._id, per[i]])));
                 setSelected((s) => s || list[0]?._id || null);
@@ -169,6 +224,7 @@ export default function OwnerBookings() {
     }, [api, tick]);
 
     const all = useMemo(() => Object.values(bookings).flat(), [bookings]);
+    const toReview = useMemo(() => all.filter((b) => checkins[String(b._id)] === 'submitted' && b.status === 'confirmed').sort((a, b) => new Date(a.startDate) - new Date(b.startDate)), [all, checkins]);
     const stats = useMemo(() => {
         const yearStart = new Date(new Date(now).getFullYear(), 0, 1);
         const confirmed = all.filter((b) => b.status === 'confirmed');
@@ -247,6 +303,20 @@ export default function OwnerBookings() {
                         ))}
                     </dl>
 
+                    {toReview.length > 0 && (
+                        <section aria-label="IDs to review" className="mt-6 rounded-xl border border-clay-200 bg-clay-50 p-4 sm:p-5">
+                            <p className="font-medium text-clay-900">{toReview.length === 1 ? 'A guest sent IDs to review' : `${toReview.length} guests sent IDs to review`}</p>
+                            <ul className="mt-2 divide-y divide-clay-200">
+                                {toReview.map((b) => (
+                                    <li key={b._id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                                        <span className="text-clay-900">{b.user?.name || 'Guest'} · {homes.find((h) => h._id === String(b.listing?._id || b.listing))?.title || 'your home'} · {range(b)}</span>
+                                        <Link to={`/hosting/check-in/${b._id}`} className="font-medium text-clay-900 underline underline-offset-4">Review</Link>
+                                    </li>
+                                ))}
+                            </ul>
+                        </section>
+                    )}
+
                     {homes.length > 1 && (
                         <div className="-mx-4 mt-8 flex gap-3 overflow-x-auto px-4 pb-1 [scrollbar-width:none] sm:mx-0 sm:px-0" role="tablist" aria-label="Your homes">
                             {homes.map((h) => {
@@ -283,13 +353,14 @@ export default function OwnerBookings() {
                                     <p className="rounded-lg border border-ink/10 bg-white px-4 py-3 text-sm text-ink-soft">No upcoming guests for this home. Bookings appear here as soon as a guest pays, and you get an email too.</p>
                                 )}
                                 <Group title="Guests paying now" items={holds}>{holds.map((b) => <BookingRow key={b._id} b={b} api={api} onChange={refresh} now={now} kind="hold" />)}</Group>
-                                <Group title="Upcoming" items={upcoming}>{upcoming.map((b) => <BookingRow key={b._id} b={b} api={api} onChange={refresh} now={now} kind="upcoming" />)}</Group>
+                                <Group title="Upcoming" items={upcoming}>{upcoming.map((b) => <BookingRow key={b._id} b={b} api={api} onChange={refresh} now={now} kind="upcoming" checkin={checkins[String(b._id)]} />)}</Group>
                                 <Group title="Past stays" items={past} collapsed={past.length > 4}>{past.map((b) => <BookingRow key={b._id} b={b} api={api} onChange={refresh} now={now} kind="past" />)}</Group>
                                 <Group title="Cancelled" items={cancelled} collapsed>{cancelled.map((b) => <BookingRow key={b._id} b={b} api={api} onChange={refresh} now={now} kind="cancelled" />)}</Group>
                             </div>
                         </div>
 
                         <aside className="space-y-4 lg:sticky lg:top-24">
+                            <SelfCheckInPanel home={home} api={api} />
                             <ScorePanel score={scores[home._id]} />
                             <p className="px-1 text-[13px] leading-relaxed text-ink-muted">Bookings are confirmed by the guest’s payment, so there is nothing to approve. You can decline a hold, or cancel a stay with a full refund to the guest.</p>
                         </aside>
