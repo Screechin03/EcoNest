@@ -25,7 +25,9 @@ const bookingSchema = new mongoose.Schema({
     paymentCheckedAt: { type: Date },
     refund: { status: { type: String, enum: ['due', 'done'] }, id: String, amount: Number, error: String },
     // Co-living: what this guest is like as a housemate (shown anonymously to others)
-    vibe: [{ type: String }]
+    vibe: [{ type: String }],
+    // When the "how was your stay?" email was queued (once per booking)
+    reviewRequestedAt: { type: Date },
 }, {
     timestamps: true // This adds createdAt and updatedAt fields
 });
@@ -36,6 +38,7 @@ bookingSchema.index({ user: 1, createdAt: -1 });
 bookingSchema.index({ status: 1, createdAt: 1 }); // expired-pending cleanup cron
 bookingSchema.index({ checkoutGroup: 1, user: 1 });
 bookingSchema.index({ razorpayOrderId: 1, status: 1 });
+bookingSchema.index({ status: 1, endDate: 1 }); // post-stay review requests
 bookingSchema.index({ 'refund.status': 1 }, { partialFilterExpression: { 'refund.status': 'due' } });
 
 export default mongoose.model('Booking', bookingSchema);

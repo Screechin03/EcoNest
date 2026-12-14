@@ -5,7 +5,7 @@ import mongoose from 'mongoose';
  * host or other guests, so it is free of the reciprocity pressure that
  * inflates public star ratings. The scorer weights it above public reviews.
  */
-export const FEEDBACK_ASPECTS = ['cleanliness', 'accuracy', 'checkIn', 'communication', 'location', 'utilities', 'value'];
+export const FEEDBACK_ASPECTS = ['overall', 'cleanliness', 'accuracy', 'checkIn', 'communication', 'location', 'utilities', 'value'];
 export const FEEDBACK_ISSUES = ['noise', 'cleanliness', 'wifi', 'water', 'power', 'ac', 'safety', 'access', 'pests', 'not_as_described', 'host', 'other'];
 
 const rating = { type: Number, min: 1, max: 5 };

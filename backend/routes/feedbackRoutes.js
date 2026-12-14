@@ -2,6 +2,7 @@ import express from 'express';
 import { body, validationResult } from 'express-validator';
 import Feedback, { FEEDBACK_ASPECTS, FEEDBACK_ISSUES } from '../models/feedbackModel.js';
 import Booking from '../models/bookingModel.js';
+import Review from '../models/reviewModel.js';
 import authMiddleware from '../middleware/authMiddleware.js';
 import { nudgeScorer } from '../services/scores/scores.js';
 
@@ -20,6 +21,21 @@ router.get('/pending', authMiddleware, async (req, res, next) => {
             .sort({ endDate: -1 }).limit(20).populate('listing', 'title images city').lean();
         const done = new Set((await Feedback.find({ user: req.user.id, booking: { $in: ended.map((b) => b._id) } }, 'booking').lean()).map((f) => String(f.booking)));
         res.json(ended.filter((b) => b.listing && !done.has(String(b._id))));
+    } catch (err) { next(err); }
+});
+
+/** Everything the post-stay page needs: the stay, and what the guest has already told us about it. */
+router.get('/stay/:bookingId', authMiddleware, async (req, res, next) => {
+    try {
+        if (!/^[a-f\d]{24}$/i.test(req.params.bookingId)) return res.status(404).json({ error: 'Stay not found' });
+        const booking = await Booking.findOne({ _id: req.params.bookingId, user: req.user.id })
+            .populate({ path: 'listing', select: 'title images city area location owner', populate: { path: 'owner', select: 'name' } }).lean();
+        if (!booking || !booking.listing) return res.status(404).json({ error: 'Stay not found' });
+        const [feedback, review] = await Promise.all([
+            Feedback.findOne({ booking: booking._id, user: req.user.id }).lean(),
+            Review.findOne({ bookingId: booking._id, userId: req.user.id }).select('rating comment createdAt').lean(),
+        ]);
+        res.json({ booking, feedback, review });
     } catch (err) { next(err); }
 });
 

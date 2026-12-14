@@ -186,9 +186,12 @@ def build_inputs(db: Database, now: datetime):
         issues = list(f.get("issues") or []) + list(sig.get("issues", []))
         if ratings.get("accuracy") and ratings["accuracy"] <= 2:
             issues.append("not_as_described")
-        overall = sig.get("overall")
-        if overall is None and ratings:
-            overall = sum((v - 3) / 2 for v in ratings.values()) / len(ratings)
+        if ratings.get("overall"):   # the guest's own overall rating beats one read from their note
+            overall = (ratings["overall"] - 3) / 2
+        else:
+            overall = sig.get("overall")
+            if overall is None and ratings:
+                overall = sum((v - 3) / 2 for v in ratings.values()) / len(ratings)
         evidence[lid].append(laed.Evidence(
             "feedback", _utc(f.get("updatedAt") or f.get("createdAt")), aspects=aspects, overall=overall,
             claims=sig.get("claims", {}), issues=list(dict.fromkeys(issues)), would_return=f.get("wouldReturn"),

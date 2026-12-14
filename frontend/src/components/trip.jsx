@@ -23,7 +23,7 @@ export function useApi(from = '/my-bookings') {
         const res = await fetch(`${API_URL}${path}`, { ...init, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...init.headers } });
         if (res.status === 401) { localStorage.removeItem('token'); localStorage.removeItem('user'); navigate('/login', { state: { from } }); throw new Error('Your session ended. Sign in again.'); }
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+        if (!res.ok) throw new Error(data.error || data.message || `Request failed (${res.status})`);
         return data;
     }, [navigate, from]);
 }

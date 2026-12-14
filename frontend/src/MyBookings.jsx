@@ -1,89 +1,107 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FiArrowRight, FiCheck, FiClock } from 'react-icons/fi';
+import { FiArrowRight, FiCheck, FiClock, FiMapPin, FiNavigation, FiStar } from 'react-icons/fi';
 import Seo from './components/Seo';
 import AccountTabs from './components/AccountTabs';
 import { DAY, fmt, range, nights, what, place, useApi, useNow, Photo, CancelControl } from './components/trip';
 import { formatINR } from './services/aiService';
 
-const ASPECTS = [
-    ['cleanliness', 'Cleanliness'], ['accuracy', 'Matched the listing'], ['checkIn', 'Check-in'], ['communication', 'Host communication'],
-    ['location', 'Location'], ['utilities', 'Amenities worked'], ['value', 'Value for money'],
-];
-const ISSUES = [
-    ['noise', 'Noise'], ['cleanliness', 'Not clean'], ['wifi', 'Wifi'], ['water', 'Water'], ['power', 'Power cuts'], ['ac', 'AC'],
-    ['safety', 'Safety'], ['access', 'Getting in'], ['pests', 'Pests'], ['not_as_described', 'Not as described'], ['host', 'Host'], ['other', 'Other'],
-];
+const IDEAS = ['Goa', 'Jaipur', 'Udaipur', 'Rishikesh', 'Kochi', 'Pondicherry'];
+const mapsUrl = (l) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(l.location || place(l))}`;
+const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`;
 
-function Feedback({ booking, api, onDone }) {
-    const [ratings, setRatings] = useState({});
-    const [wouldReturn, setWouldReturn] = useState(null);
-    const [issues, setIssues] = useState([]);
-    const [note, setNote] = useState('');
-    const [state, setState] = useState({ status: 'idle', error: '' });
-    const submit = async (e) => {
-        e.preventDefault();
-        setState({ status: 'sending', error: '' });
-        try {
-            await api('/feedback', { method: 'POST', body: JSON.stringify({ booking: booking._id, ratings, wouldReturn: wouldReturn ?? undefined, issues, note: note.trim() || undefined }) });
-            onDone(booking._id);
-        } catch (err) { setState({ status: 'error', error: err.message }); }
-    };
+function Section({ title, count, action, children }) {
     return (
-        <form onSubmit={submit} className="mt-4 rounded-xl border border-ink/10 bg-white p-4 sm:p-6">
-            <p className="text-sm leading-relaxed text-ink-soft">Private: your note is never shown to the host or other guests. Ratings count anonymously toward the home’s Fidelity score.</p>
-            <fieldset className="mt-5">
-                <legend className="sr-only">Ratings, 1 to 5</legend>
-                <div className="grid gap-x-8 gap-y-3 md:grid-cols-2">
-                    {ASPECTS.map(([k, label]) => (
-                        <div key={k} className="flex items-center justify-between gap-3">
-                            <span className="text-[14px] text-ink">{label}</span>
-                            <div className="flex shrink-0 overflow-hidden rounded-md border border-ink/15" role="radiogroup" aria-label={label}>
-                                {[1, 2, 3, 4, 5].map((n) => (
-                                    <button key={n} type="button" role="radio" aria-checked={ratings[k] === n} aria-label={`${n} of 5`}
-                                        onClick={() => setRatings((r) => ({ ...r, [k]: r[k] === n ? undefined : n }))}
-                                        className={`h-9 w-9 border-l border-ink/10 text-sm num transition first:border-l-0 sm:h-8 sm:w-8 ${ratings[k] >= n ? 'bg-ink text-white' : 'bg-white text-ink-soft hover:bg-sand-100'}`}>
-                                        {n}
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-                    ))}
-                </div>
-            </fieldset>
-            <div className="mt-5 flex flex-wrap items-center gap-3">
-                <span className="text-[14px] text-ink">Would you stay again?</span>
-                {[[true, 'Yes'], [false, 'No']].map(([v, l]) => (
-                    <button key={l} type="button" aria-pressed={wouldReturn === v} onClick={() => setWouldReturn(wouldReturn === v ? null : v)}
-                        className={`rounded-full border px-4 py-1.5 text-sm transition ${wouldReturn === v ? 'border-ink bg-ink text-white' : 'border-ink/20 text-ink-soft hover:border-ink'}`}>{l}</button>
-                ))}
+        <section className="mt-14 first:mt-10">
+            <div className="flex items-baseline justify-between gap-4">
+                <h2 className="flex items-baseline gap-3 font-display text-[1.6rem] font-medium">{title}{count != null && <span className="font-sans text-sm text-ink-muted num">{count}</span>}</h2>
+                {action}
             </div>
-            <div className="mt-5">
-                <p className="text-[14px] text-ink">Anything go wrong?</p>
-                <div className="mt-2 flex flex-wrap gap-2">
-                    {ISSUES.map(([k, l]) => {
-                        const on = issues.includes(k);
-                        return <button key={k} type="button" aria-pressed={on} onClick={() => setIssues((xs) => (on ? xs.filter((x) => x !== k) : [...xs, k]))}
-                            className={`rounded-full border px-3 py-1 text-[13px] transition ${on ? 'border-clay-700 bg-clay-50 text-clay-800' : 'border-ink/15 text-ink-soft hover:border-ink/40'}`}>{l}</button>;
-                    })}
-                </div>
-            </div>
-            <label className="mt-5 block">
-                <span className="flex justify-between text-[14px] text-ink">A note for Boulevard <span className="text-[13px] text-ink-muted num">{note.length}/1000</span></span>
-                <textarea className="input mt-1.5 min-h-[90px]" maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What should the next guest know?" />
-            </label>
-            {state.status === 'error' && <p role="alert" className="mt-3 text-sm text-clay-700">{state.error}</p>}
-            <button type="submit" className="btn-primary mt-4 w-full sm:w-auto" disabled={state.status === 'sending'}>{state.status === 'sending' ? 'Sending…' : 'Send privately'}</button>
-        </form>
+            <div className="mt-5">{children}</div>
+        </section>
     );
 }
 
-function Section({ title, count, children }) {
+/** The trip that's coming up, told as a countdown on its own photo. */
+function NextTrip({ b, now, api, onCancelled }) {
+    const l = b.listing;
+    const start = new Date(b.startDate), end = new Date(b.endDate);
+    const here = start <= now;
+    const days = Math.ceil((start - now) / DAY);
+    const big = here ? 'You’re there' : days <= 0 ? 'Today' : days === 1 ? 'Tomorrow' : `${days} days`;
+    const small = here ? `Checkout ${fmt(end, { weekday: 'long' })}, by 11 am` : days <= 1 ? 'Check-in after 2 pm' : `until ${l.city || 'check-in'}`;
+    const ready = [
+        ['Paid and confirmed', true],
+        ['Bring a government ID', null],
+        [`Check in ${fmt(start, { weekday: "short" })}`, here],
+    ];
     return (
-        <section className="mt-12 first:mt-8">
-            <h2 className="flex items-baseline gap-3 font-display text-2xl font-medium">{title}<span className="font-sans text-sm text-ink-muted num">{count}</span></h2>
-            <div className="mt-4">{children}</div>
-        </section>
+        <article className="overflow-hidden rounded-2xl border border-ink/10 bg-white shadow-[0_1px_0_rgba(0,0,0,0.02),0_12px_32px_-16px_rgba(27,59,45,0.25)]">
+            <Link to={`/booking/${b._id}`} className="group relative block aspect-[4/3] overflow-hidden sm:aspect-[21/9]">
+                <Photo listing={l} className="transition-transform duration-700 group-hover:scale-[1.02]" />
+                <div aria-hidden className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
+                <div className="absolute inset-x-0 bottom-0 p-5 text-white sm:p-8">
+                    <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-white/80">{here ? 'Staying now' : 'Your next trip'}</p>
+                    <p className="mt-2 font-display text-[2.8rem] font-medium leading-none sm:text-[4rem] num">{big}</p>
+                    <p className="mt-2 text-[15px] text-white/85">{small}</p>
+                </div>
+            </Link>
+
+            <div className="grid gap-8 p-5 sm:p-8 lg:grid-cols-[minmax(0,1fr)_280px]">
+                <div className="min-w-0">
+                    <h3 className="font-display text-[1.6rem] font-medium leading-tight sm:text-[1.9rem]">{l.title}</h3>
+                    <p className="mt-1 flex items-center gap-1.5 text-[15px] text-ink-muted"><FiMapPin size={14} /> {place(l)}</p>
+
+                    <dl className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-ink/10 bg-ink/10 sm:grid-cols-4">
+                        {[
+                            ['Check-in', fmt(start, { weekday: 'short' }), 'after 2 pm'],
+                            ['Checkout', fmt(end, { weekday: 'short' }), 'by 11 am'],
+                            ['Stay', `${nights(b)} night${nights(b) > 1 ? 's' : ''}`, what(b)],
+                            ['Paid', formatINR(b.price), `ref ${String(b._id).slice(-8).toUpperCase()}`],
+                        ].map(([k, v, sub]) => (
+                            <div key={k} className="bg-white p-4">
+                                <dt className="text-[13px] text-ink-muted">{k}</dt>
+                                <dd className="mt-1 font-medium num">{v}</dd>
+                                <dd className="truncate text-[13px] text-ink-muted">{sub}</dd>
+                            </div>
+                        ))}
+                    </dl>
+
+                    <div className="mt-6 flex flex-wrap items-center gap-3">
+                        <Link to={`/booking/${b._id}`} className="btn-primary">Trip details</Link>
+                        <a href={mapsUrl(l)} target="_blank" rel="noreferrer" className="btn-secondary"><FiNavigation size={14} /> Directions</a>
+                        {!here && <div className="sm:ml-auto"><CancelControl booking={b} api={api} onCancelled={onCancelled} /></div>}
+                    </div>
+                </div>
+
+                <aside className="rounded-xl bg-sand-50 p-5 ring-1 ring-sand-200">
+                    <p className="font-display text-lg font-medium">Before you go</p>
+                    <ul className="mt-3 space-y-3 text-[14px]">
+                        {ready.map(([t, done]) => (
+                            <li key={t} className="flex items-start gap-3">
+                                <span aria-hidden className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border ${done ? 'border-forest-800 bg-forest-800 text-white' : 'border-ink/25 bg-white'}`}>{done && <FiCheck size={11} strokeWidth={3} />}</span>
+                                <span className={done ? 'text-ink' : 'text-ink-soft'}>{t}</span>
+                            </li>
+                        ))}
+                        <li className="flex items-start gap-3">
+                            <span aria-hidden className="mt-0.5 h-5 w-5 shrink-0 rounded-full border border-ink/25 bg-white" />
+                            <span className="text-ink-soft">Host details are on the <Link to={`/booking/${b._id}`} className="link">trip page</Link></span>
+                        </li>
+                    </ul>
+                </aside>
+            </div>
+        </article>
+    );
+}
+
+/** A small calendar leaf: month over day. */
+function DateLeaf({ d }) {
+    const x = new Date(d);
+    return (
+        <span className="grid w-12 shrink-0 overflow-hidden rounded-lg border border-ink/10 bg-white text-center leading-none shadow-sm">
+            <span className="bg-clay-600 py-1 text-[10px] font-semibold uppercase tracking-wider text-white">{x.toLocaleDateString('en-IN', { month: 'short' })}</span>
+            <span className="py-1.5 font-display text-xl num">{x.getDate()}</span>
+        </span>
     );
 }
 
@@ -93,9 +111,8 @@ export default function MyBookings() {
     const [bookings, setBookings] = useState(null);
     const [needsFeedback, setNeedsFeedback] = useState(new Set());
     const [error, setError] = useState('');
-    const [openFeedback, setOpenFeedback] = useState(null);
-    const [thanked, setThanked] = useState(new Set());
     const [notice, setNotice] = useState('');
+    const [showCancelled, setShowCancelled] = useState(false);
 
     useEffect(() => {
         api('/bookings').then(setBookings).catch((e) => setError(e.message));
@@ -116,38 +133,69 @@ export default function MyBookings() {
         return g;
     }, [bookings, now]);
 
+    const stats = useMemo(() => {
+        const done = [...groups.past, ...groups.upcoming];
+        return {
+            trips: done.length,
+            nights: done.reduce((s, b) => s + nights(b), 0),
+            cities: new Set(done.map((b) => b.listing.city).filter(Boolean)).size,
+        };
+    }, [groups]);
+
     const onCancelled = (id, refunded, wasConfirmed) => {
         setBookings((bs) => bs.map((b) => (b._id === id ? { ...b, status: 'cancelled', cancelledBy: 'guest' } : b)));
         setNotice(refunded ? 'Cancelled. Your refund has started and a confirmation email is on its way.' : wasConfirmed ? 'Cancelled. A confirmation email is on its way.' : 'Hold released. Nothing was charged.');
     };
-    const onFeedback = (id) => { setThanked((s) => new Set(s).add(id)); setNeedsFeedback((s) => { const n = new Set(s); n.delete(id); return n; }); setOpenFeedback(null); };
 
     const [next, ...later] = groups.upcoming;
-    const daysTo = next ? Math.ceil((new Date(next.startDate) - now) / DAY) : null;
     const total = bookings?.length ?? 0;
+    const toReview = groups.past.filter((b) => needsFeedback.has(String(b._id))).length;
+    const lede = !bookings ? '' : next
+        ? new Date(next.startDate) <= now ? `Enjoy ${next.listing.city || 'your stay'}.` : `${next.listing.city || 'Your next stay'} is coming up. Time to start packing.`
+        : stats.trips ? 'Where to next?' : '';
 
     return (
         <>
             <Seo title="Trips" noindex />
             <main className="container-page max-w-5xl pb-24 pt-24 sm:pt-28">
                 <AccountTabs />
-                <h1 className="font-display text-[2.2rem] font-medium leading-tight tracking-tight sm:text-[2.8rem]">Your trips</h1>
-                {notice && <p role="status" className="mt-4 flex items-start gap-2 rounded-lg border border-forest-200 bg-forest-50 px-4 py-3 text-sm text-forest-900"><FiCheck className="mt-0.5 shrink-0" />{notice}</p>}
+                <header className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
+                    <div>
+                        <h1 className="font-display text-[2.4rem] font-medium leading-[1.05] tracking-tight sm:text-[3.2rem]">Your trips</h1>
+                        {lede && <p className="mt-2 text-[16px] text-ink-soft">{lede}</p>}
+                    </div>
+                    {stats.trips > 0 && (
+                        <dl className="flex gap-6 sm:gap-8">
+                            {[['Trips', stats.trips], ['Nights away', stats.nights], [stats.cities === 1 ? 'City' : 'Cities', stats.cities]].map(([k, v]) => (
+                                <div key={k} className="flex flex-col-reverse">
+                                    <dt className="mt-1.5 text-[12px] uppercase tracking-[0.12em] text-ink-muted">{k}</dt>
+                                    <dd className="font-display text-[2rem] font-medium leading-none text-forest-800 num">{v}</dd>
+                                </div>
+                            ))}
+                        </dl>
+                    )}
+                </header>
+
+                {notice && <p role="status" className="mt-6 flex items-start gap-2 rounded-lg border border-forest-200 bg-forest-50 px-4 py-3 text-sm text-forest-900"><FiCheck className="mt-0.5 shrink-0" />{notice}</p>}
                 {error && <p role="alert" className="mt-6 rounded-lg border border-clay-200 bg-clay-50 px-4 py-3 text-sm text-clay-800">{error}</p>}
 
                 {!bookings && !error && (
-                    <div className="mt-8 space-y-4"><div className="skeleton h-64 rounded-xl" /><div className="skeleton h-24 rounded-xl" /><div className="skeleton h-24 rounded-xl" /></div>
+                    <div className="mt-10 space-y-4"><div className="skeleton aspect-[21/9] rounded-2xl" /><div className="skeleton h-24 rounded-xl" /></div>
                 )}
 
                 {bookings && total === 0 && (
-                    <div className="mt-10 border-t border-ink/10 pt-10">
-                        <p className="font-display text-2xl">No trips yet.</p>
-                        <p className="mt-2 max-w-md text-[15px] text-ink-soft">When you book a home it appears here, with your dates, receipt and the option to cancel.</p>
-                        <div className="mt-6 flex flex-wrap gap-3">
-                            <Link to="/bookings" className="btn-primary">Browse stays</Link>
-                            <Link to="/concierge" className="btn-secondary">Describe a trip</Link>
+                    <section className="mt-10 overflow-hidden rounded-2xl bg-forest-900 px-6 py-12 text-white sm:px-12 sm:py-16">
+                        <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-white/60">No trips yet</p>
+                        <p className="mt-3 max-w-xl font-display text-[2.2rem] font-medium leading-[1.1] sm:text-[2.8rem]">Your next story starts with a place.</p>
+                        <p className="mt-3 max-w-md text-[15px] text-white/75">Every home here is ranked by how reliably it delivers what it promises, so the photos are the least of it.</p>
+                        <div className="mt-7 flex flex-wrap gap-2">
+                            {IDEAS.map((c) => <Link key={c} to={`/bookings?city=${encodeURIComponent(c)}`} className="rounded-full border border-white/25 px-4 py-1.5 text-sm text-white/90 transition hover:border-white hover:bg-white hover:text-forest-900">{c}</Link>)}
                         </div>
-                    </div>
+                        <div className="mt-8 flex flex-wrap gap-3">
+                            <Link to="/bookings" className="btn bg-white text-forest-900 hover:bg-sand-100">Browse stays</Link>
+                            <Link to="/concierge" className="btn border border-white/30 text-white hover:border-white">Plan a trip with AI</Link>
+                        </div>
+                    </section>
                 )}
 
                 {groups.holds.length > 0 && (
@@ -155,14 +203,13 @@ export default function MyBookings() {
                         <ul className="space-y-3">
                             {groups.holds.map((b) => {
                                 const left = b.holdExpiresAt ? Math.max(0, new Date(b.holdExpiresAt) - now) : null;
-                                const mm = left !== null ? `${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, '0')}` : null;
                                 return (
                                     <li key={b._id} className="grid grid-cols-[72px_1fr] gap-4 rounded-xl border border-clay-200 bg-clay-50/60 p-3 sm:grid-cols-[96px_1fr_auto] sm:items-center sm:p-4">
                                         <div className="aspect-square overflow-hidden rounded-lg"><Photo listing={b.listing} /></div>
                                         <div className="min-w-0">
                                             <p className="truncate font-display text-lg">{b.listing.title}</p>
                                             <p className="text-sm text-ink-muted">{range(b)} · {what(b)}</p>
-                                            <p className="mt-1 flex items-center gap-1.5 text-sm text-clay-800"><FiClock /> {left === 0 ? 'Hold expired' : mm ? <>Held for <span className="num font-medium">{mm}</span></> : 'Held'}</p>
+                                            <p className="mt-1 flex items-center gap-1.5 text-sm text-clay-800"><FiClock /> {left === 0 ? 'Hold expired' : left != null ? <>Held for <span className="num font-medium">{clock(left)}</span></> : 'Held'}</p>
                                         </div>
                                         <div className="col-span-2 flex flex-wrap items-center gap-3 sm:col-span-1 sm:justify-end">
                                             {left !== 0 && <Link to={`/checkout/${b._id}`} className="btn-primary w-full sm:w-auto">Pay {formatINR(b.price)}</Link>}
@@ -176,65 +223,53 @@ export default function MyBookings() {
                 )}
 
                 {next && (
-                    <Section title="Upcoming" count={groups.upcoming.length}>
-                        <article className="overflow-hidden rounded-xl border border-ink/10 bg-white md:grid md:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
-                            <Link to={`/listing/${next.listing._id}`} className="block aspect-[16/10] md:aspect-auto md:min-h-[300px]"><Photo listing={next.listing} /></Link>
-                            <div className="flex flex-col p-5 sm:p-7">
-                                <p className="kicker text-forest-700">{daysTo <= 0 ? 'Today' : daysTo === 1 ? 'Tomorrow' : `In ${daysTo} days`}</p>
-                                <h3 className="mt-2 font-display text-[1.7rem] font-medium leading-tight">{next.listing.title}</h3>
-                                <p className="mt-1 text-[15px] text-ink-muted">{place(next.listing)}</p>
-                                <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 border-y border-ink/10 py-4 text-[14px]">
-                                    <div><dt className="text-ink-muted">Check-in</dt><dd className="mt-0.5 font-medium">{fmt(next.startDate, { weekday: 'short' })}<span className="block text-[13px] font-normal text-ink-muted">after 2 pm</span></dd></div>
-                                    <div><dt className="text-ink-muted">Checkout</dt><dd className="mt-0.5 font-medium">{fmt(next.endDate, { weekday: 'short' })}<span className="block text-[13px] font-normal text-ink-muted">by 11 am</span></dd></div>
-                                    <div><dt className="text-ink-muted">Stay</dt><dd className="mt-0.5 font-medium">{nights(next)} night{nights(next) > 1 ? 's' : ''} · {what(next)}</dd></div>
-                                    <div><dt className="text-ink-muted">Paid</dt><dd className="mt-0.5 font-medium num">{formatINR(next.price)}</dd></div>
-                                </dl>
-                                <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-3">
-                                    <Link to={`/booking/${next._id}`} className="btn-primary">Trip details</Link>
-                                    <CancelControl booking={next} api={api} onCancelled={onCancelled} />
-                                </div>
-                                <p className="mt-auto pt-5 text-[12px] text-ink-muted">Booking <span className="font-mono">{String(next._id).slice(-8).toUpperCase()}</span></p>
-                            </div>
-                        </article>
+                    <Section title={new Date(next.startDate) <= now ? 'Right now' : 'Coming up'} count={groups.upcoming.length > 1 ? groups.upcoming.length : null}>
+                        <NextTrip b={next} now={now} api={api} onCancelled={onCancelled} />
                         {later.length > 0 && (
-                            <ul className="mt-3 divide-y divide-ink/10 rounded-xl border border-ink/10 bg-white">
-                                {later.map((b) => (
-                                    <li key={b._id} className="grid grid-cols-[64px_1fr] gap-4 p-3 sm:grid-cols-[80px_1fr_auto] sm:items-center sm:p-4">
-                                        <Link to={`/booking/${b._id}`} className="aspect-square overflow-hidden rounded-lg"><Photo listing={b.listing} /></Link>
-                                        <div className="min-w-0">
-                                            <Link to={`/booking/${b._id}`} className="block truncate font-display text-lg hover:underline">{b.listing.title}</Link>
-                                            <p className="text-sm text-ink-muted">{range(b)} · {nights(b)} night{nights(b) > 1 ? 's' : ''} · <span className="num">{formatINR(b.price)}</span></p>
-                                        </div>
-                                        <div className="col-span-2 sm:col-span-1 sm:text-right"><CancelControl booking={b} api={api} onCancelled={onCancelled} /></div>
-                                    </li>
-                                ))}
-                            </ul>
+                            <>
+                                <h3 className="mt-10 text-[13px] font-medium uppercase tracking-[0.12em] text-ink-muted">Also booked</h3>
+                                <ul className="mt-3 grid gap-3 sm:grid-cols-2">
+                                    {later.map((b) => (
+                                        <li key={b._id}>
+                                            <Link to={`/booking/${b._id}`} className="group flex items-center gap-4 rounded-xl border border-ink/10 bg-white p-3 transition hover:border-ink/25">
+                                                <div className="h-20 w-24 shrink-0 overflow-hidden rounded-lg"><Photo listing={b.listing} /></div>
+                                                <div className="min-w-0 flex-1">
+                                                    <p className="truncate font-display text-[1.1rem] group-hover:underline">{b.listing.title}</p>
+                                                    <p className="truncate text-sm text-ink-muted">{b.listing.city} · {nights(b)} night{nights(b) > 1 ? 's' : ''}</p>
+                                                    <p className="mt-0.5 text-sm text-forest-800">In {Math.max(1, Math.ceil((new Date(b.startDate) - now) / DAY))} days</p>
+                                                </div>
+                                                <DateLeaf d={b.startDate} />
+                                            </Link>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </>
                         )}
                     </Section>
                 )}
 
                 {groups.past.length > 0 && (
-                    <Section title="Past stays" count={groups.past.length}>
-                        <ul className="space-y-3">
+                    <Section title="Where you’ve been" count={groups.past.length}
+                        action={toReview > 0 && <p className="hidden items-center gap-1.5 text-sm text-clay-700 sm:flex"><FiStar size={14} /> {toReview} waiting for your review</p>}>
+                        <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
                             {groups.past.map((b) => {
-                                const id = String(b._id);
-                                const asks = needsFeedback.has(id);
+                                const asks = needsFeedback.has(String(b._id));
                                 return (
-                                    <li key={id} className="rounded-xl border border-ink/10 bg-white p-3 sm:p-4">
-                                        <div className="grid grid-cols-[64px_1fr] gap-4 sm:grid-cols-[80px_1fr_auto] sm:items-center">
-                                            <Link to={`/listing/${b.listing._id}`} className="aspect-square overflow-hidden rounded-lg"><Photo listing={b.listing} /></Link>
-                                            <div className="min-w-0">
-                                                <Link to={`/listing/${b.listing._id}`} className="block truncate font-display text-lg hover:underline">{b.listing.title}</Link>
-                                                <p className="text-sm text-ink-muted">{range(b)} · {place(b.listing)}</p>
-                                            </div>
-                                            <div className="col-span-2 flex flex-wrap items-center gap-x-5 gap-y-2 sm:col-span-1 sm:justify-end">
-                                                {thanked.has(id) ? <span className="flex items-center gap-1.5 text-sm text-forest-700"><FiCheck /> Thanks, feedback sent</span>
-                                                    : asks ? <button type="button" className="btn-secondary w-full sm:w-auto" aria-expanded={openFeedback === id} onClick={() => setOpenFeedback(openFeedback === id ? null : id)}>{openFeedback === id ? 'Close' : 'How was it?'}</button>
-                                                        : null}
-                                                <Link to={`/listing/${b.listing._id}`} className="flex items-center gap-1 text-sm font-medium text-ink-soft hover:text-ink">Book again <FiArrowRight /></Link>
+                                    <li key={b._id} className="group flex flex-col overflow-hidden rounded-xl border border-ink/10 bg-white">
+                                        <Link to={`/listing/${b.listing._id}`} className="relative block aspect-[4/3] overflow-hidden">
+                                            <Photo listing={b.listing} className="transition-transform duration-700 group-hover:scale-[1.03]" />
+                                            <span className="absolute left-3 top-3 rounded-full bg-white/95 px-2.5 py-1 text-[12px] font-medium text-ink shadow-sm num">{fmt(b.startDate, { day: undefined, month: 'short', year: 'numeric' })}</span>
+                                        </Link>
+                                        <div className="flex flex-1 flex-col p-4">
+                                            <Link to={`/listing/${b.listing._id}`} className="truncate font-display text-[1.15rem] hover:underline">{b.listing.title}</Link>
+                                            <p className="text-sm text-ink-muted">{b.listing.city || place(b.listing)} · {nights(b)} night{nights(b) > 1 ? 's' : ''}</p>
+                                            <div className="mt-auto flex items-center justify-between gap-3 pt-4">
+                                                {asks
+                                                    ? <Link to={`/review/${b._id}`} className="btn-accent px-3.5 py-2"><FiStar size={14} /> Rate your stay</Link>
+                                                    : <Link to={`/review/${b._id}`} className="flex items-center gap-1.5 text-sm text-forest-700 hover:underline"><FiCheck size={14} /> Reviewed</Link>}
+                                                <Link to={`/listing/${b.listing._id}`} className="flex items-center gap-1 text-sm font-medium text-ink-soft hover:text-ink">Book again <FiArrowRight size={14} /></Link>
                                             </div>
                                         </div>
-                                        {openFeedback === id && <Feedback booking={b} api={api} onDone={onFeedback} />}
                                     </li>
                                 );
                             })}
@@ -243,19 +278,24 @@ export default function MyBookings() {
                 )}
 
                 {groups.cancelled.length > 0 && (
-                    <Section title="Cancelled" count={groups.cancelled.length}>
-                        <ul className="divide-y divide-ink/10 border-y border-ink/10">
-                            {groups.cancelled.map((b) => (
-                                <li key={b._id} className="flex flex-col gap-1 py-3 sm:flex-row sm:items-baseline sm:justify-between">
-                                    <Link to={`/listing/${b.listing._id}`} className="truncate text-[15px] text-ink-soft hover:text-ink hover:underline">{b.listing.title}</Link>
-                                    <span className="shrink-0 text-sm text-ink-muted">
-                                        {range(b)} · {b.cancelledBy === 'host' ? 'cancelled by the host' : b.cancelledBy === 'system' ? 'dates were taken' : 'cancelled by you'}
-                                        {b.refund?.status === 'due' ? ' · refund in progress' : b.refund?.status === 'done' || (b.paymentId && b.cancelledBy === 'guest') ? ' · refunded' : ''}
-                                    </span>
-                                </li>
-                            ))}
-                        </ul>
-                    </Section>
+                    <section className="mt-14 border-t border-ink/10 pt-6">
+                        <button type="button" onClick={() => setShowCancelled((v) => !v)} aria-expanded={showCancelled} className="text-sm font-medium text-ink-soft hover:text-ink">
+                            {showCancelled ? 'Hide' : 'Show'} cancelled ({groups.cancelled.length})
+                        </button>
+                        {showCancelled && (
+                            <ul className="mt-4 divide-y divide-ink/10 border-y border-ink/10">
+                                {groups.cancelled.map((b) => (
+                                    <li key={b._id} className="flex flex-col gap-1 py-3 sm:flex-row sm:items-baseline sm:justify-between">
+                                        <Link to={`/booking/${b._id}`} className="truncate text-[15px] text-ink-soft hover:text-ink hover:underline">{b.listing.title}</Link>
+                                        <span className="shrink-0 text-sm text-ink-muted">
+                                            {range(b)} · {b.cancelledBy === 'host' ? 'cancelled by the host' : b.cancelledBy === 'system' ? 'dates were taken' : 'cancelled by you'}
+                                            {b.refund?.status === 'due' ? ' · refund in progress' : b.refund?.status === 'done' || (b.paymentId && b.cancelledBy === 'guest') ? ' · refunded' : ''}
+                                        </span>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </section>
                 )}
             </main>
         </>

@@ -96,3 +96,12 @@ def test_connect_uses_the_uri_database_or_mongoose_default(monkeypatch):
     assert connect("mongodb://127.0.0.1:1/?retryWrites=true").name == "test"
     monkeypatch.setenv("MONGODB_DB", "boulevard")
     assert connect("mongodb://127.0.0.1:1/").name == "boulevard"
+
+
+def test_private_overall_rating_is_the_feedback_overall(db):
+    from boulevard_scorer.pipeline import build_inputs
+    db.feedbacks.update_one({}, {"$set": {"ratings": {"overall": 1, "cleanliness": 4, "location": 5}}})
+    _, _, evidence, _ = build_inputs(db, NOW)
+    fb = [e for e in evidence[str(db._ids["bad"])] if e.source == "feedback"][0]
+    assert fb.overall == -1.0
+    assert "overall" not in fb.aspects

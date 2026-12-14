@@ -36,8 +36,13 @@ Free Atlas clusters pause after a stretch with no activity, and a Render deploy 
 | Layer | What it does | Where |
 |---|---|---|
 | GitHub Action, twice a month | Connects **directly to Atlas** and writes a `Heartbeat` document, so the cluster stays active even if the API is asleep. Then POSTs `/api/health/heartbeat` to wake Render. Re-enables its own schedule, because GitHub turns off scheduled workflows in repos inactive for 60 days. | `.github/workflows/heartbeat.yml`, `backend/scripts/heartbeat.js` |
+| GitHub Action, every 10 minutes | `GET /api/health` so Render's free plan never reaches its 15-minute sleep. Keeps the in-process cron jobs (holds, refunds, review requests) running and spares visitors the ~50 s cold start. | `.github/workflows/keep-awake.yml` |
 | Daily in-process cron | One beat a day while the server is awake. | `backend/index.js` |
 | Resilient boot | The API starts even when the DB is down: it retries with backoff and answers `503 warming up` instead of crashing. The Render health check uses liveness (`/api/health`). | `backend/config/db.js` |
+
+### Keeping it awake
+
+GitHub runs scheduled workflows on a best-effort basis: a run can start late, or rarely be skipped. For a guarantee, also add a free external monitor (UptimeRobot or cron-job.org) that requests `https://<your-api>.onrender.com/api/health` every 5 minutes. One always-on free service uses about 744 of the 750 instance hours Render gives an account each month, so keep any second service on the same account on a paid plan.
 
 **Setup:** in GitHub → Settings → Secrets and variables → Actions, add `MONGODB_URI` and `HEARTBEAT_TOKEN`. Optionally add the variable `API_BASE_URL`. Set the same `HEARTBEAT_TOKEN` on Render. If the cluster is already paused, resume it once in the Atlas UI. Run the workflow manually ("Run workflow") to check it.
 
@@ -167,6 +172,13 @@ Per-page `<title>`/meta/canonical/OG via `<Seo>`, JSON-LD (WebSite SearchAction,
 - A paid booking is marked `refund.status: due` in the same update. If Razorpay fails, the janitor retries it every minute until it is `done`.
 - Emails (guest and host, in the branded layout) carry dedupe keys. An unpaid hold the guest lets go sends nothing.
 - There is no host "approve": a booking is confirmed only by its payment.
+
+## 15. Asking guests how it went
+
+- An hourly cron (`services/booking/reviewRequests.js`) emails each guest once, a few hours into checkout day: "How was {home}?". Each star in the email links to `/review/:bookingId?stars=N`, so one tap starts the review with the rating filled in.
+- Each booking is claimed (`reviewRequestedAt`) before its email is queued, and the email has a dedupe key, so two instances never both send it. Stays that ended more than 7 days ago are skipped, and so are guests who already left feedback or a review.
+- The review page saves two things. The **public review** (stars and text) shows on the listing. The **private feedback** (overall, seven aspects, "would you return", problems, a note) is never shown to the host.
+- The scorer weights private feedback above public stars. Its ablation showed private feedback is the signal that matters most (ρ drops from 0.738 to 0.604 without it). More post-stay answers are the cheapest way to improve the score.
 
 ## Tests
 

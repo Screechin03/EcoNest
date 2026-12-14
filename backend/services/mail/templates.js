@@ -189,3 +189,26 @@ ${button(`${site()}/bookings?city=${encodeURIComponent(listing.city || '')}`, `O
 ${note('Host cancellations count against a home’s Fidelity score, so other guests see it too.')}`),
     };
 }
+
+/** Sent once, the day a guest checks out: one tap on a star opens the review page with it filled in. */
+export function reviewRequestEmail({ guest = {}, listing, booking }) {
+    const url = (stars) => `${site()}/review/${booking._id}${stars ? `?stars=${stars}` : ''}`;
+    const star = (n) => `<td style="padding:0 3px"><a href="${esc(url(n))}" title="${n} of 5" style="display:block;width:46px;height:46px;line-height:46px;text-align:center;border:1px solid #EAE2D0;border-radius:12px;color:#1B3B2D;font-size:15px;font-weight:600;text-decoration:none">${n}<span style="color:#C96A3B">★</span></a></td>`;
+    return {
+        subject: `How was ${listing.title}?`,
+        text: [
+            `Hi ${first(guest.name)}, we hope the stay at ${listing.title} was a good one.`,
+            '', 'Two minutes from you tells the next guest what the listing can\'t: was it as described, did the wifi and water work, would you go back?',
+            'Your public review shows on the listing. The private part goes only to Boulevard and shapes the home\'s Fidelity score.',
+            '', `Rate your stay: ${url()}`, '', `Stay: ${day(booking.startDate)} to ${day(booking.endDate)} · ref ${ref(booking)}`,
+        ].join('\n'),
+        html: layout(`How was ${listing.title}?`, `
+${p(`Hi ${esc(first(guest.name))}, we hope ${esc(placeOf(listing) || 'the trip')} treated you well. Two minutes from you tells the next guest what photos can’t: was it as described, did the wifi and water work, would you go back?`)}
+<p style="margin:22px 0 10px;color:#1C2321;font-weight:600">Tap a rating to start</p>
+<table cellpadding="0" cellspacing="0" style="margin:0 0 6px"><tr>${[1, 2, 3, 4, 5].map(star).join('')}</tr></table>
+<p style="margin:0 0 18px;color:#8A8F8C;font-size:12px">1 = poor · 5 = wonderful</p>
+${card(listing.title, [['Stayed', `${day(booking.startDate)} → ${day(booking.endDate)}`], ['Booking ref', ref(booking)]])}
+${button(url(), 'Write your review')}
+${note('Your public review appears on the listing with your first name. Anything you mark private is seen only by Boulevard: it never reaches the host, and it counts toward the home’s Fidelity score.')}`),
+    };
+}

@@ -153,6 +153,17 @@ cron.schedule('* * * * *', async () => {
     }
 });
 
+// Hourly: ask guests who checked out today how their stay went.
+cron.schedule('17 * * * *', async () => {
+    if (!isDbReady()) return;
+    try {
+        const { requestStayReviews } = await import('./services/booking/reviewRequests.js');
+        await requestStayReviews();
+    } catch (error) {
+        logger.error('Error sending review requests', { error: error.message });
+    }
+});
+
 // In-process heartbeat while the instance is awake (the GitHub Action covers sleeping periods).
 cron.schedule('0 3 * * *', async () => {
     if (!isDbReady()) return;
