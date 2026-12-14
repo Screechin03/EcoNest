@@ -10,6 +10,7 @@ import { CloudinaryStorage } from 'multer-storage-cloudinary';
 import bookingSchema from '../models/bookingModel.js';
 import { markIndexDirty, getIndex } from '../services/search/searchIndex.js';
 import { apiCache } from '../lib/cache.js';
+import { fidelityFor, rankByFidelity } from '../services/scores/scores.js';
 
 // Any write to listings changes stats, search results, insights and the sitemap.
 function onListingsChanged(listingId) {
@@ -75,6 +76,21 @@ router.post(
 );
 
 
+/**
+ * Attach rating, Eco Score and the Fidelity Score from the search index, then
+ * order by Fidelity (sort=recommended, the default) or leave Mongo order.
+ */
+async function withFidelity(listings, sort = 'recommended') {
+    const index = await getIndex().catch(() => null);
+    const rows = listings.map((l) => {
+        const doc = index?.byId.get(String(l._id));
+        const rating = doc?.rating ?? null, reviewCount = doc?.reviewCount ?? 0;
+        return { ...l, rating, reviewCount, ecoScore: doc?.ecoScore ?? null, fidelity: doc?.fidelity ?? fidelityFor({ _id: l._id, rating, reviewCount }, null) };
+    });
+    if (sort !== 'recommended') return rows;
+    return rankByFidelity(rows, (l) => l.fidelity).map(({ item, explored }) => (explored ? { ...item, newToBoulevard: true } : item));
+}
+
 router.get('/', async (req, res, next) => {
     try {
         const { title, tags, location, minPrice, maxPrice } = req.query;
@@ -95,8 +111,8 @@ router.get('/', async (req, res, next) => {
             if (maxPrice) filter.price.$lte = Number(maxPrice);
         }
 
-        const listings = await listingSchema.find(filter).populate('owner', 'name email');
-        res.json(listings);
+        const listings = await listingSchema.find(filter).populate('owner', 'name').lean();
+        res.json(await withFidelity(listings, req.query.sort));
     } catch (err) {
         next(err);
     }
@@ -110,7 +126,7 @@ router.get('/popular', async (req, res, next) => {
 
         const listings = await listingSchema
             .find({ isPopular: true })
-            .populate('owner', 'name email')
+            .populate('owner', 'name')
             .skip(skip)
             .limit(parseInt(limit))
             .sort({ createdAt: -1 });
@@ -122,7 +138,7 @@ router.get('/popular', async (req, res, next) => {
         const index = await getIndex().catch(() => null);
         const enriched = listings.map((l) => {
             const doc = index?.byId.get(String(l._id));
-            return { ...l.toObject(), rating: doc?.rating ?? null, reviewCount: doc?.reviewCount ?? 0, ecoScore: doc?.ecoScore ?? null };
+            return { ...l.toObject(), rating: doc?.rating ?? null, reviewCount: doc?.reviewCount ?? 0, ecoScore: doc?.ecoScore ?? null, fidelity: doc?.fidelity ?? null };
         });
 
         res.json({
@@ -162,14 +178,11 @@ router.get('/availability', async (req, res, next) => {
             if (maxPrice) filter.price.$lte = Number(maxPrice);
         }
 
-        const listings = await listingSchema.find(filter).populate('owner', 'name email');
+        const listings = await listingSchema.find(filter).populate('owner', 'name').lean();
 
         // If no date range provided, return all listings without booking status
         if (!startDate || !endDate) {
-            return res.json(listings.map(listing => ({
-                ...listing.toObject(),
-                isBooked: false
-            })));
+            return res.json((await withFidelity(listings, req.query.sort)).map((l) => ({ ...l, isBooked: false })));
         }
 
         // One query for every overlapping booking across all candidate listings
@@ -182,8 +195,8 @@ router.get('/availability', async (req, res, next) => {
         });
         const booked = new Set(overlapping.map(String));
 
-        const listingsWithAvailability = listings.map((listing) => ({
-            ...listing.toObject(),
+        const listingsWithAvailability = (await withFidelity(listings, req.query.sort)).map((listing) => ({
+            ...listing,
             isBooked: booked.has(String(listing._id)),
         }));
 
@@ -195,7 +208,7 @@ router.get('/availability', async (req, res, next) => {
 
 router.get('/:id', async (req, res, next) => {
     try {
-        const listing = await listingSchema.findById(req.params.id).populate('owner', 'name email');
+        const listing = await listingSchema.findById(req.params.id).populate('owner', 'name');
         if (!listing) return res.status(404).json({ error: 'Listing not found' });
         res.json(listing);
     } catch (err) {
@@ -217,7 +230,7 @@ router.get('/host/:hostId', async (req, res, next) => {
         }
 
         const listings = await listingSchema.find(filter)
-            .populate('owner', 'name email')
+            .populate('owner', 'name')
             .sort({ createdAt: -1 });
 
         res.json(listings);

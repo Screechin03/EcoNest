@@ -13,11 +13,11 @@ const to = process.argv[2];
 const { mode, transporter } = await getTransport();
 console.log(`Transport: ${mode}  From: ${mailFrom()}`);
 if (!transporter) {
-    console.error('No transport configured. Set SMTP_URL, SMTP_HOST or EMAIL_USER + EMAIL_PASS.');
+    console.error('No transport configured. Set BREVO_API_KEY, RESEND_API_KEY, SMTP_URL, SMTP_HOST or EMAIL_USER + EMAIL_PASS.');
     process.exit(1);
 }
 try {
-    if (transporter.verify && mode !== 'json') { await transporter.verify(); console.log('SMTP verify: OK'); }
+    if (transporter.verify && !['json', 'brevo', 'resend'].includes(mode)) { await transporter.verify(); console.log('SMTP verify: OK'); }
 } catch (err) {
     console.error('SMTP verify failed:', err.message);
     if (mode === 'gmail') console.error('Gmail needs 2-step verification and an App Password (not your normal password).');

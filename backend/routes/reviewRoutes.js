@@ -156,19 +156,23 @@ router.post('/', authMiddleware, async (req, res) => {
         const userId = req.user.id;
 
         // Validate required fields
-        if (!listingId || !bookingId || !rating || !comment) {
-            return res.status(400).json({ message: 'All fields are required' });
+        const stars = Number(rating);
+        if (!listingId || !bookingId || !Number.isInteger(stars) || stars < 1 || stars > 5 || !String(comment || '').trim()) {
+            return res.status(400).json({ message: 'Choose a rating from 1 to 5 and write a few words.' });
         }
+        if (String(comment).length > 1000) return res.status(400).json({ message: 'Keep the review under 1000 characters.' });
 
-        // Check if booking exists and belongs to user
+        // A verified review needs a paid stay at this home that has begun.
         const booking = await Booking.findOne({
             _id: bookingId,
             user: userId,
-            status: 'confirmed' // Only confirmed bookings can review
+            listing: listingId,
+            status: 'confirmed',
+            startDate: { $lte: new Date() },
         });
 
         if (!booking) {
-            return res.status(403).json({ message: 'You can only review properties you have booked' });
+            return res.status(403).json({ message: 'You can review a home once your stay there has begun.' });
         }
 
         // Check if user already reviewed this listing for this booking
@@ -179,7 +183,7 @@ router.post('/', authMiddleware, async (req, res) => {
         });
 
         if (existingReview) {
-            return res.status(400).json({ message: 'You have already reviewed this property' });
+            return res.status(409).json({ message: 'You have already reviewed this stay.' });
         }
 
         // Create new review
@@ -187,7 +191,7 @@ router.post('/', authMiddleware, async (req, res) => {
             listingId,
             userId,
             bookingId,
-            rating: parseInt(rating),
+            rating: stars,
             comment: comment.trim(),
             sustainability: sustainability || {
                 energyEfficiency: 0,

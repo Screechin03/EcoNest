@@ -80,6 +80,7 @@ function stayCard(doc, extra = {}) {
     return {
         id: doc._id, title: doc.title, city: doc.city, state: doc.state, image: doc.images?.[0], beds: doc.beds,
         price: doc.price, rating: doc.rating, reviewCount: doc.reviewCount, ecoScore: doc.ecoScore,
+        fidelity: doc.fidelity && !doc.fidelity.provisional ? doc.fidelity.score : null,
         coLiving: Boolean(doc.coLiving?.enabled) && totalRooms(doc) > 1, roomPrice: roomPrice(doc), ...extra,
     };
 }
@@ -126,7 +127,7 @@ async function searchStays(input) {
         stays: out.map((s) => ({
             listing_id: s.id, title: s.title, city: s.city, bedrooms: s.beds, booking_type: s.bookingType,
             price_per_night: s.nightly, entire_home_price: s.price, co_living: s.coLiving, room_price: s.coLiving ? s.roomPrice : undefined,
-            rating: s.rating, reviews: s.reviewCount, eco_score: s.ecoScore, total_for_stay: s.total, nights: s.nights,
+            rating: s.rating, reviews: s.reviewCount, fidelity_score: s.fidelity, eco_score: s.ecoScore, total_for_stay: s.total, nights: s.nights,
             rooms_free: s.roomsFree, why: s.why,
         })),
     };
@@ -147,6 +148,9 @@ async function stayDetails({ listing_id }) {
             listing_id: doc._id, title: doc.title, city: doc.city, address: doc.location, bedrooms: doc.beds, bathrooms: doc.baths,
             price_per_night: doc.price, description: String(doc.description || '').slice(0, 600), tags: doc.tags,
             rating: doc.rating, reviews: doc.reviewCount, eco_score: doc.ecoScore, eco_features: doc.ecoFeatures,
+            fidelity: doc.fidelity && !doc.fidelity.provisional
+                ? { score: doc.fidelity.score, range: [doc.fidelity.lower, doc.fidelity.upper], pillars: Object.fromEntries(Object.entries(doc.fidelity.pillars || {}).map(([k, v]) => [k, v.score])) }
+                : null,
             co_living: doc.coLiving?.enabled ? { room_price: roomPrice(doc), rooms: totalRooms(doc), house_rules: doc.coLiving.houseRules || [] } : null,
             review_excerpts: (doc.reviewSnippets || []).slice(0, 4).map((t) => String(t).slice(0, 200)),
         },

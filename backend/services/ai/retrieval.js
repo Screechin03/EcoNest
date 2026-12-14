@@ -76,7 +76,8 @@ function rankCandidates(candidates, { lexical, intents, terms }) {
     return candidates
         .map((doc) => {
             const lex = (lexical.get(doc._id)?.score ?? 0) / maxLex;
-            const rating = doc.rating ? (doc.rating - 1) / 4 : 0.5;
+            // Fidelity rank key (LAED) instead of raw stars: inflation-corrected and evidence-aware
+            const rating = doc.fidelity ? Math.max(0, Math.min(1, doc.fidelity.rankKey / 100)) : doc.rating ? (doc.rating - 1) / 4 : 0.5;
             const eco = doc.ecoScore !== null && doc.ecoScore !== undefined ? doc.ecoScore / 100 : 0.4;
             let value = 1 - priceRank(doc.price);
             if (intents.includes('luxury')) value = 1 - value;
@@ -95,7 +96,8 @@ function reasonsFor({ doc, matched }, filters, originalTerms) {
     if (filters.city) reasons.push(`In ${doc.city}`);
     if (filters.maxPrice) reasons.push(`₹${doc.price.toLocaleString('en-IN')} — within your ₹${filters.maxPrice.toLocaleString('en-IN')} budget`);
     if (filters.minBeds) reasons.push(`${doc.beds} bedroom${doc.beds > 1 ? 's' : ''}`);
-    if (doc.rating) reasons.push(`Rated ${doc.rating}★ by ${doc.reviewCount} guest${doc.reviewCount === 1 ? '' : 's'}`);
+    if (doc.fidelity && !doc.fidelity.provisional && doc.fidelity.score >= 70) reasons.push(`Fidelity ${doc.fidelity.score}: delivers what it promises`);
+    else if (doc.rating) reasons.push(`Rated ${doc.rating}★ by ${doc.reviewCount} guest${doc.reviewCount === 1 ? '' : 's'}`);
     if (doc.ecoScore !== null && doc.ecoScore >= 70) reasons.push(`Eco Score ${doc.ecoScore}`);
     return reasons.slice(0, 4);
 }
@@ -143,6 +145,7 @@ export async function retrieve(query, { limit = 6 } = {}) {
                 rating: r.doc.rating,
                 reviewCount: r.doc.reviewCount,
                 ecoScore: r.doc.ecoScore,
+                fidelity: r.doc.fidelity,
                 description: r.doc.description,
             },
             matchScore: Math.round(Math.min(1, r.score) * 100),

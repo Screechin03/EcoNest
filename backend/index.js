@@ -35,9 +35,11 @@ const { default: insightsRoutes } = await import('./routes/insightsRoutes.js');
 const { default: seoRoutes } = await import('./routes/seoRoutes.js');
 const { default: mediaRoutes } = await import('./routes/mediaRoutes.js');
 const { default: radarRoutes } = await import('./routes/radarRoutes.js');
+const { default: feedbackRoutes } = await import('./routes/feedbackRoutes.js');
+const { default: scoreRoutes } = await import('./routes/scoreRoutes.js');
 const { startMailWorker } = await import('./services/mail/worker.js');
 const { startRadarWorker } = await import('./services/radar/worker.js');
-const { releaseExpiredHolds } = await import('./services/booking/janitor.js');
+const { releaseExpiredHolds, reconcileOpenOrders, retryDueRefunds } = await import('./services/booking/janitor.js');
 const { default: setupPassport } = await import('./config/passport.js');
 const { beat } = await import('./services/heartbeat.js');
 const { getIndex } = await import('./services/search/searchIndex.js');
@@ -72,7 +74,7 @@ app.use(cors({
         }
         callback(null, true); // Allow all origins for now, but log unexpected ones
     },
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Request-Id', 'X-Heartbeat-Token'],
     exposedHeaders: ['X-Request-Id', 'X-Cache', 'RateLimit-Limit', 'RateLimit-Remaining', 'Retry-After'],
     credentials: true,
@@ -128,6 +130,8 @@ app.use('/api/ai', aiRoutes);
 app.use('/api/insights', insightsRoutes);
 app.use('/api/media', mediaRoutes);
 app.use('/api/radar', radarRoutes);
+app.use('/api/feedback', feedbackRoutes);
+app.use('/api/scores', scoreRoutes);
 
 app.use((err, req, res, next) => {
     const status = err.status || 500;
@@ -135,12 +139,15 @@ app.use((err, req, res, next) => {
     res.status(status).json({ error: status >= 500 && process.env.NODE_ENV === 'production' ? 'Server error' : err.message, requestId: req.id });
 });
 
+// Every minute: confirm paid orders the browser didn't report, release expired holds, retry refunds.
 // Release expired holds every minute. Each release becomes an inventory event
 // that Stay Radar turns into an offer for the next guest in line.
 cron.schedule('* * * * *', async () => {
     if (!isDbReady()) return;
     try {
+        await reconcileOpenOrders();   // paid at Razorpay but the browser never confirmed
         await releaseExpiredHolds();
+        await retryDueRefunds();
     } catch (error) {
         logger.error('Error releasing expired holds', { error: error.message });
     }

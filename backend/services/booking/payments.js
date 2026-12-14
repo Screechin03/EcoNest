@@ -59,25 +59,4 @@ export async function createCheckout(bookingId, userId) {
     };
 }
 
-/** Verify the payment and confirm every booking in the group. Idempotent. */
-export async function confirmPayment(bookingId, userId, { paymentId, orderId, signature }) {
-    const main = await Booking.findById(bookingId);
-    if (!main) throw new BookingError('Booking not found', 404, 'not_found');
-    if (String(main.user) !== String(userId)) throw new BookingError('Not authorized', 403, 'forbidden');
-    if (!orderId || main.razorpayOrderId !== orderId) throw new BookingError('Payment does not match this booking.', 400, 'order_mismatch');
-
-    const ok = simulated() && orderId.startsWith('sim_order_')
-        ? signature === 'simulated'
-        : signatureValid(orderId, paymentId, signature);
-    if (!ok) throw new BookingError('Payment could not be verified.', 400, 'bad_signature');
-
-    const already = await Booking.find({ user: userId, razorpayOrderId: orderId, status: 'confirmed' }).select('_id');
-    const pending = await Booking.find({ user: userId, razorpayOrderId: orderId, status: 'pending' });
-    if (pending.length && !(await ensureHoldsValid(pending))) throw new BookingError('Those dates were taken after the hold expired. You will be refunded.', 409, 'hold_lost');
-    await Booking.updateMany({ _id: { $in: pending.map((b) => b._id) } }, { $set: { status: 'confirmed', paymentId }, $unset: { holdExpiresAt: 1 } });
-    const ids = [...already, ...pending].map((b) => b._id);
-    const bookings = await Booking.find({ _id: { $in: ids } })
-        .populate({ path: 'listing', populate: { path: 'owner', select: 'name email' } })
-        .populate('user', 'name email');
-    return { bookings, newlyConfirmed: pending.map((b) => String(b._id)) };
-}
+// Confirming a paid order lives in confirmation.js (browser, janitor and retries share it).

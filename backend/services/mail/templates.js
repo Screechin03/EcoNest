@@ -5,12 +5,13 @@ const day = (d) => new Date(d).toLocaleDateString('en-IN', { weekday: 'short', d
 const site = () => process.env.FRONTEND_URL || 'https://boulevard-frontend.onrender.com';
 
 function layout(title, body) {
-    return `<!doctype html><html><body style="margin:0;background:#FBF9F4;font-family:Inter,Segoe UI,Arial,sans-serif;color:#1C2321">
+    return `<!doctype html><html><body style="margin:0;background:#FBF9F4;font-family:Inter,Segoe UI,Helvetica,Arial,sans-serif;color:#1C2321">
 <table width="100%" cellpadding="0" cellspacing="0" style="padding:32px 12px"><tr><td align="center">
-<table width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#fff;border-radius:20px;overflow:hidden;border:1px solid #EAE2D0">
-<tr><td style="background:#1B3B2D;padding:22px 28px;color:#fff;font-family:Georgia,serif;font-size:20px">Boulevard</td></tr>
-<tr><td style="padding:28px"><h1 style="margin:0 0 12px;font-family:Georgia,serif;font-weight:600;font-size:24px">${esc(title)}</h1>${body}</td></tr>
-<tr><td style="padding:18px 28px;background:#F5F1E7;color:#6B7280;font-size:12px">Stays that are kind to the places you visit · <a href="${site()}" style="color:#2F6E4D">boulevard</a></td></tr>
+<table width="100%" cellpadding="0" cellspacing="0" style="max-width:540px">
+<tr><td style="padding:0 4px 16px;font-family:Georgia,serif;font-size:22px;color:#1C2321">Boulevard<span style="color:#C96A3B">.</span></td></tr>
+<tr><td style="background:#fff;border:1px solid #EAE2D0;border-radius:16px;padding:30px 28px">
+<h1 style="margin:0 0 14px;font-family:Georgia,serif;font-weight:500;font-size:26px;line-height:1.2;color:#1C2321">${esc(title)}</h1>${body}</td></tr>
+<tr><td style="padding:16px 4px;color:#8A8F8C;font-size:12px;line-height:1.5">Boulevard · stays ranked by how reliably they deliver what they promise · <a href="${site()}" style="color:#2F6E4D">${site().replace(/^https?:\/\//, '')}</a></td></tr>
 </table></td></tr></table></body></html>`;
 }
 
@@ -44,6 +45,17 @@ export function holdEmail({ name, listing, booking, checkoutUrl, minutes }) {
     };
 }
 
+export function holdLostEmail({ name, listing, booking, amount }) {
+    return {
+        subject: `Refund started: ${listing.title} was no longer available`,
+        text: `Hi ${name || 'there'}, your payment for ${listing.title} (${day(booking.startDate)} to ${day(booking.endDate)}) went through after the hold had expired, and the dates had been booked by someone else in the meantime. We have started a full refund of ${inr(amount)} to your original payment method; banks usually take 5-7 working days. Sorry about this. Find another stay: ${site()}/bookings`,
+        html: layout('Your payment is being refunded', `
+<p style="margin:0 0 16px;color:#4B5563">Hi ${esc(name || 'there')}, your payment for <strong>${esc(listing.title)}</strong> (${day(booking.startDate)} → ${day(booking.endDate)}) came through after the hold had expired, and someone else had booked those dates in the meantime.</p>
+<p style="margin:0 0 16px;color:#4B5563">We have started a full refund of <strong>${inr(amount)}</strong> to your original payment method. Banks usually take 5–7 working days.</p>
+<p style="margin:22px 0"><a href="${site()}/bookings" style="background:#1B3B2D;color:#fff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:600">Find another stay</a></p>`),
+    };
+}
+
 const range = (o) => `${day(o.start)} → ${day(o.end)}`;
 
 export function radarHoldEmail({ name, listing, offer, minutes, checkoutUrl }) {
@@ -69,5 +81,111 @@ export function radarNoticeEmail({ name, listing, offer, url }) {
         html: layout('A stay you were watching is available', `
 <p style="margin:0 0 16px;color:#4B5563">Hi ${esc(name || 'there')}, <b>${esc(listing.title)}</b> in ${esc(listing.city || '')} is now free for ${range(offer)}, at ${inr(offer.price)} a night. It isn’t held, so it’s first come, first served.</p>
 <p style="margin:22px 0"><a href="${esc(url)}" style="background:#1B3B2D;color:#fff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:600">See the stay</a></p>`),
+    };
+}
+
+/* ---------- Booking lifecycle ---------- */
+
+const first = (n) => String(n || '').trim().split(/\s+/)[0] || 'there';
+const nightsOf = (b) => Math.max(1, Math.round((new Date(b.endDate) - new Date(b.startDate)) / 86_400_000));
+const whatOf = (b) => (b.type === 'room' ? `${b.rooms || 1} room${(b.rooms || 1) > 1 ? 's' : ''} in a shared home` : 'Entire home');
+const placeOf = (l = {}) => [l.area, l.city].filter(Boolean).join(', ') || l.location || '';
+const ref = (b) => String(b._id).slice(-8).toUpperCase();
+const p = (html) => `<p style="margin:0 0 16px;color:#4B5563;line-height:1.55">${html}</p>`;
+const button = (href, label) => `<p style="margin:24px 0 4px"><a href="${esc(href)}" style="background:#1B3B2D;color:#fff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:600;display:inline-block">${esc(label)}</a></p>`;
+const note = (html) => `<p style="margin:18px 0 0;color:#6B7280;font-size:13px;line-height:1.5">${html}</p>`;
+
+/** A quiet summary card: title row, then label/value rows; values are escaped here. */
+function card(title, rows, total) {
+    const r = rows.filter(Boolean).map(([k, v]) => `<tr><td style="color:#6B7280;padding:5px 0">${esc(k)}</td><td align="right" style="padding:5px 0">${esc(v)}</td></tr>`).join('');
+    const t = total ? `<tr><td style="padding-top:12px;border-top:1px solid #EAE2D0;color:#1C2321;font-weight:600">${esc(total[0])}</td><td align="right" style="padding-top:12px;border-top:1px solid #EAE2D0;font-weight:700">${esc(total[1])}</td></tr>` : '';
+    return `<table width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #EAE2D0;border-radius:14px;padding:16px 18px;font-size:14px;margin:4px 0 8px">
+<tr><td colspan="2" style="font-family:Georgia,serif;font-size:17px;padding-bottom:8px">${esc(title)}</td></tr>${r}${t}</table>`;
+}
+
+const stayRows = (b, l) => [
+    ['Where', placeOf(l)],
+    ['Check-in', `${day(b.startDate)}, after 2 pm`],
+    ['Checkout', `${day(b.endDate)}, by 11 am`],
+    ['Stay', `${nightsOf(b)} night${nightsOf(b) > 1 ? 's' : ''} · ${whatOf(b)}`],
+    ['Booking ref', ref(b)],
+];
+
+export function bookingConfirmedEmail({ guest = {}, host = {}, listing, booking }) {
+    return {
+        subject: `Booked: ${listing.title}, ${day(booking.startDate)}`,
+        text: [
+            `Hi ${first(guest.name)}, you're booked.`,
+            '', `${listing.title}`, `${placeOf(listing)}`,
+            `Check-in: ${day(booking.startDate)}, after 2 pm`, `Checkout: ${day(booking.endDate)}, by 11 am`,
+            `Stay: ${nightsOf(booking)} nights, ${whatOf(booking)}`, `Paid: ${inr(booking.price)}`, `Booking ref: ${ref(booking)}`,
+            host.name ? `Your host: ${host.name}${host.email ? ` (${host.email})` : ''}` : '',
+            '', 'Bring a government ID for check-in.', `Trip details: ${site()}/booking/${booking._id}`,
+            `Plans changed? Cancel from Trips for a full refund: ${site()}/my-bookings`,
+        ].filter((x) => x !== '').join('\n'),
+        html: layout("You're booked", `
+${p(`Hi ${esc(first(guest.name))}, your stay is confirmed and paid. Here is everything you need for the day you arrive.`)}
+${card(listing.title, stayRows(booking, listing), ['Paid', inr(booking.price)])}
+${host.name ? p(`Your host is <strong>${esc(host.name)}</strong>${host.email ? `, at <a href="mailto:${esc(host.email)}" style="color:#2F6E4D">${esc(host.email)}</a>` : ''}. Bring a government ID for check-in.`) : ''}
+${button(`${site()}/booking/${booking._id}`, 'Trip details')}
+${note(`Plans changed? Cancel from <a href="${site()}/my-bookings" style="color:#2F6E4D">Trips</a> and the full amount goes back to your original payment method.`)}`),
+    };
+}
+
+export function newBookingHostEmail({ host = {}, guest = {}, listing, booking }) {
+    return {
+        subject: `New booking: ${listing.title}, ${day(booking.startDate)}`,
+        text: [
+            `Hi ${first(host.name)}, ${guest.name || 'A guest'} booked ${listing.title}.`,
+            `Check-in: ${day(booking.startDate)}`, `Checkout: ${day(booking.endDate)}`,
+            `Stay: ${nightsOf(booking)} nights, ${whatOf(booking)}`, `Paid: ${inr(booking.price)}`,
+            guest.email ? `Guest email: ${guest.email}` : '', `Booking ref: ${ref(booking)}`,
+            '', `Your bookings: ${site()}/owner-bookings`,
+        ].filter(Boolean).join('\n'),
+        html: layout('New booking', `
+${p(`Hi ${esc(first(host.name))}, <strong>${esc(guest.name || 'a guest')}</strong> booked your home and has paid in full.`)}
+${card(listing.title, [['Guest', guest.name || ''], guest.email && ['Guest email', guest.email], ...stayRows(booking, listing).slice(1)], ['Paid', inr(booking.price)])}
+${button(`${site()}/owner-bookings`, 'See your bookings')}
+${note('Cancelling a confirmed stay refunds the guest in full and lowers your home’s reliability score, so please only do it if you must.')}`),
+    };
+}
+
+const refundLine = (refund) => (refund
+    ? `A full refund of <strong>${inr(refund.amount)}</strong> ${refund.status === 'done' ? 'has been sent' : 'is being sent'} to your original payment method. Banks usually take 3–5 working days.`
+    : '');
+
+export function cancelledByGuestEmail({ guest = {}, listing, booking, refund }) {
+    return {
+        subject: `Cancelled: ${listing.title}, ${day(booking.startDate)}`,
+        text: `Hi ${first(guest.name)}, your stay at ${listing.title} (${day(booking.startDate)} to ${day(booking.endDate)}, ref ${ref(booking)}) is cancelled.${refund ? ` A full refund of ${inr(refund.amount)} is on its way to your original payment method; banks usually take 3-5 working days.` : ''} Find another stay: ${site()}/bookings`,
+        html: layout('Your stay is cancelled', `
+${p(`Hi ${esc(first(guest.name))}, as you asked, this stay is cancelled and the dates are free for other guests.`)}
+${card(listing.title, [['Dates', `${day(booking.startDate)} → ${day(booking.endDate)}`], ['Booking ref', ref(booking)]], refund && ['Refund', inr(refund.amount)])}
+${refund ? p(refundLine(refund)) : ''}
+${button(`${site()}/bookings`, 'Find another stay')}`),
+    };
+}
+
+export function guestCancelledHostEmail({ host = {}, guest = {}, listing, booking }) {
+    return {
+        subject: `Guest cancelled: ${listing.title}, ${day(booking.startDate)}`,
+        text: `Hi ${first(host.name)}, ${guest.name || 'your guest'} cancelled their stay at ${listing.title} (${day(booking.startDate)} to ${day(booking.endDate)}, ref ${ref(booking)}). The dates are open for booking again.`,
+        html: layout('A guest cancelled', `
+${p(`Hi ${esc(first(host.name))}, <strong>${esc(guest.name || 'your guest')}</strong> cancelled this stay. The dates are open again, and guests on the waitlist are offered them first.`)}
+${card(listing.title, [['Dates', `${day(booking.startDate)} → ${day(booking.endDate)}`], ['Booking ref', ref(booking)]])}
+${button(`${site()}/owner-bookings`, 'See your bookings')}`),
+    };
+}
+
+export function cancelledByHostEmail({ guest = {}, listing, booking, refund, wasConfirmed }) {
+    return {
+        subject: `Your host cancelled: ${listing.title}, ${day(booking.startDate)}`,
+        text: `Hi ${first(guest.name)}, the host of ${listing.title} cancelled your ${wasConfirmed ? 'stay' : 'hold'} for ${day(booking.startDate)} to ${day(booking.endDate)} (ref ${ref(booking)}). Sorry about this.${refund ? ` A full refund of ${inr(refund.amount)} is on its way to your original payment method; banks usually take 3-5 working days.` : ' Nothing was charged.'} Find another stay: ${site()}/bookings?city=${encodeURIComponent(listing.city || '')}`,
+        html: layout('Your host cancelled', `
+${p(`Hi ${esc(first(guest.name))}, the host of <strong>${esc(listing.title)}</strong> cancelled your ${wasConfirmed ? 'stay' : 'hold'}. We're sorry, this is not how a booking should go.`)}
+${card(listing.title, [['Dates', `${day(booking.startDate)} → ${day(booking.endDate)}`], ['Booking ref', ref(booking)]], refund && ['Refund', inr(refund.amount)])}
+${p(refund ? refundLine(refund) : 'Nothing was charged.')}
+${button(`${site()}/bookings?city=${encodeURIComponent(listing.city || '')}`, `Other stays in ${listing.city || 'the city'}`)}
+${note('Host cancellations count against a home’s Fidelity score, so other guests see it too.')}`),
     };
 }

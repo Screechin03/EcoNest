@@ -18,6 +18,12 @@ const bookingSchema = new mongoose.Schema({
     checkoutGroup: { type: String },       // bookings paid together in one order
     razorpayOrderId: { type: String },     // order created server-side for the group
     source: { type: String, enum: ['web', 'agent', 'radar'], default: 'web' },
+    // Who ended it; host cancellations feed the property's reliability score
+    cancelledBy: { type: String, enum: ['guest', 'host', 'system'] },
+    hostCancelledAfterConfirm: { type: Boolean },
+    // Server-side payment checks for holds whose browser never confirmed, and refunds owed when a paid hold lost its dates
+    paymentCheckedAt: { type: Date },
+    refund: { status: { type: String, enum: ['due', 'done'] }, id: String, amount: Number, error: String },
     // Co-living: what this guest is like as a housemate (shown anonymously to others)
     vibe: [{ type: String }]
 }, {
@@ -29,5 +35,7 @@ bookingSchema.index({ listing: 1, status: 1, startDate: 1, endDate: 1 });
 bookingSchema.index({ user: 1, createdAt: -1 });
 bookingSchema.index({ status: 1, createdAt: 1 }); // expired-pending cleanup cron
 bookingSchema.index({ checkoutGroup: 1, user: 1 });
+bookingSchema.index({ razorpayOrderId: 1, status: 1 });
+bookingSchema.index({ 'refund.status': 1 }, { partialFilterExpression: { 'refund.status': 'due' } });
 
 export default mongoose.model('Booking', bookingSchema);

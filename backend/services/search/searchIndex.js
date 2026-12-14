@@ -1,8 +1,10 @@
+import mongoose from 'mongoose';
 import Listing from '../../models/listingModel.js';
 import Review from '../../models/reviewModel.js';
 import { BM25Index } from './bm25.js';
 import { computeEcoScore } from '../insights.js';
 import { logger } from '../../lib/logger.js';
+import { loadScores, fidelityFor } from '../scores/scores.js';
 
 /**
  * In-memory search index over listings + their guest reviews.
@@ -27,7 +29,7 @@ let dirty = false;
 
 async function build() {
     const t0 = Date.now();
-    const [listings, reviewAgg] = await Promise.all([
+    const [listings, reviewAgg, scores] = await Promise.all([
         Listing.find({}, 'title description price location city state area landmark tags beds baths area_size images isPopular owner createdAt coLiving').lean(),
         Review.aggregate([
             { $sort: { helpfulCount: -1, createdAt: -1 } },
@@ -46,6 +48,7 @@ async function build() {
             },
             { $project: { avgRating: 1, count: 1, comments: { $slice: ['$comments', 25] }, avg_energyEfficiency: 1, avg_waterConservation: 1, avg_wasteManagement: 1, avg_carbonFootprint: 1, sustainabilityCount: 1 } },
         ]),
+        loadScores(),
     ]);
 
     const aggById = new Map(reviewAgg.map((a) => [String(a._id), a]));
@@ -65,6 +68,7 @@ async function build() {
             ecoFeatures: eco.features,
             reviewSnippets: (agg.comments ?? []).slice(0, 6),
         };
+        doc.fidelity = fidelityFor(doc, scores);
         byId.set(doc._id, doc);
         if (l.city) cities.add(l.city);
 
@@ -101,8 +105,26 @@ function triggerBuild() {
     return building;
 }
 
+// The Python scorer writes propertyscores out of band. Check its latest run id
+// at most once a minute and rebuild when it changes, so new scores appear
+// within a minute without the scorer having to call the API.
+let scoresVersion = null;
+let scoresCheckedAt = 0;
+function checkScoresVersion() {
+    if (Date.now() - scoresCheckedAt < 60_000) return;
+    scoresCheckedAt = Date.now();
+    mongoose.connection.db?.collection('scorerruns').find({}, { projection: { startedAt: 1 } }).sort({ startedAt: -1 }).limit(1).next()
+        .then((run) => {
+            const v = run ? String(run._id) : null;
+            if (scoresVersion !== null && v !== scoresVersion) dirty = true;
+            scoresVersion = v;
+        })
+        .catch(() => {});
+}
+
 export async function getIndex() {
     if (!current) return triggerBuild();
+    checkScoresVersion();
     const stale = dirty || Date.now() - current.builtAt > REFRESH_MS;
     if (stale) triggerBuild().catch(() => {}); // serve stale, refresh in background
     return current;

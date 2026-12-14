@@ -5,10 +5,11 @@ import authMiddleware from '../middleware/authMiddleware.js';
 import { body, validationResult } from 'express-validator';
 import dayjs from 'dayjs';
 const router = express.Router();
-import { sendEmail, emailTemplates } from '../utils/email.js';
 import { createHold, BookingError, availability, quote, validateDates } from '../services/booking/inventory.js';
-import { confirmPayment, createCheckout, razorpay, simulated } from '../services/booking/payments.js';
-import { bookingsReleased, bookingsConfirmed } from '../services/events/inventory.js';
+import { createCheckout } from '../services/booking/payments.js';
+import { confirmPayment } from '../services/booking/confirmation.js';
+import { cancelBooking } from '../services/booking/cancellation.js';
+import { bookingsReleased } from '../services/events/inventory.js';
 import { releaseExpiredHolds } from '../services/booking/janitor.js';
 
 /** Map service errors (BookingError) to HTTP responses. */
@@ -18,21 +19,6 @@ const handle = (fn) => async (req, res, next) => {
         next(err);
     }
 };
-
-/** Queue guest + host emails for newly confirmed bookings (idempotent per booking). */
-export async function notifyConfirmed(bookings) {
-    for (const booking of bookings) {
-        const guest = booking.user, host = booking.listing?.owner;
-        if (guest?.email) {
-            const m = emailTemplates.bookingConfirmation(booking, guest, host || {});
-            await sendEmail(guest.email, m.subject, m.text, m.html, { dedupeKey: `booking-confirmed:${booking._id}:guest`, kind: 'booking-confirmed' });
-        }
-        if (host?.email) {
-            const m = emailTemplates.newBookingHost(booking, guest, host);
-            await sendEmail(host.email, m.subject, m.text, m.html, { dedupeKey: `booking-confirmed:${booking._id}:host`, kind: 'booking-host' });
-        }
-    }
-}
 
 /**
  * Availability + price for a date range, including co-living room counts and
@@ -161,7 +147,7 @@ router.get('/property/:propertyId', authMiddleware, async (req, res, next) => {
 router.get('/:id', authMiddleware, async (req, res, next) => {
     try {
         const booking = await bookingSchema.findById(req.params.id)
-            .populate('listing')
+            .populate({ path: 'listing', populate: { path: 'owner', select: 'name email' } })
             .populate('user', 'name email');
 
         if (!booking) {
@@ -169,95 +155,24 @@ router.get('/:id', authMiddleware, async (req, res, next) => {
         }
 
         // Check if user owns this booking or is the property owner
-        if (!booking.user._id.equals(req.user.id) && !booking.listing.owner.equals(req.user.id)) {
+        if (!booking.user._id.equals(req.user.id) && !booking.listing.owner._id.equals(req.user.id)) {
             return res.status(403).json({ error: 'Not authorized' });
         }
 
-        res.json(booking);
+        // The host's email is for guests with a confirmed stay, not for holds.
+        const out = booking.toObject();
+        if (out.status !== 'confirmed') delete out.listing.owner.email;
+        res.json(out);
     } catch (err) {
         next(err);
     }
 });
 
-router.delete('/:id', authMiddleware, async (req, res, next) => {
-    try {
-        const booking = await bookingSchema.findById(req.params.id).populate({
-            path: 'listing',
-            populate: { path: 'owner', select: 'name email' }
-        }).populate('user', 'name email');
-
-        if (!booking) return res.status(404).json({ error: 'bookingSchema not found' });
-        if (!booking.user.equals(req.user.id)) {
-            return res.status(403).json({ error: 'Not authorized' });
-        }
-
-        // Refund if payment was made and booking was confirmed
-        let refund = null;
-        let refundInfo = null;
-        if (booking.status === 'confirmed' && booking.paymentId) {
-            const simulatedPayment = simulated() && booking.razorpayOrderId?.startsWith('sim_order_');
-            refund = simulatedPayment
-                ? { id: `sim_refund_${booking._id}`, simulated: true }   // local test mode: no real money moved
-                : await razorpay().payments.refund(booking.paymentId, { amount: booking.price * 100 }); // in paise
-            refundInfo = `Refund of ₹${booking.price?.toLocaleString()} has been initiated. It will be processed within 3-5 business days and credited to your original payment method.`;
-        }
-
-        const wasHolding = ['confirmed', 'pending'].includes(booking.status);
-        booking.status = 'cancelled';
-        await booking.save();
-        if (wasHolding) await bookingsReleased([booking], 'cancelled');   // Stay Radar offers it to the next guest
-
-        // Send comprehensive cancellation email to guest
-        const guestEmailData = emailTemplates.bookingCancellation(
-            booking,
-            booking.user,
-            refundInfo
-        );
-        await sendEmail(
-            req.user.email,
-            guestEmailData.subject,
-            guestEmailData.text,
-            guestEmailData.html,
-            { dedupeKey: `booking-cancelled:${booking._id}:guest`, kind: 'booking-cancelled' }
-        );
-
-        // Send cancellation notification email to host
-        const hostEmailData = emailTemplates.bookingCancellationHost(
-            booking,
-            booking.user,
-            booking.listing.owner,
-            refundInfo
-        );
-        await sendEmail(
-            booking.listing.owner.email,
-            hostEmailData.subject,
-            hostEmailData.text,
-            hostEmailData.html,
-            { dedupeKey: `booking-cancelled:${booking._id}:host`, kind: 'booking-cancelled' }
-        );
-
-        res.json({
-            message: 'Booking cancelled',
-            refund: refund ? 'Refund initiated' : 'No refund (booking not paid or not confirmed)'
-        });
-    } catch (err) {
-        next(err);
-    }
-});
-router.patch('/:id/approve', authMiddleware, async (req, res, next) => {
-    try {
-        const booking = await bookingSchema.findById(req.params.id).populate('listing');
-        if (!booking) return res.status(404).json({ error: 'bookingSchema not found' });
-        if (!booking.listing.owner.equals(req.user.id)) {
-            return res.status(403).json({ error: 'Not authorized' });
-        }
-        booking.status = 'confirmed';
-        await booking.save();
-        res.json({ message: 'bookingSchema approved' });
-    } catch (err) {
-        next(err);
-    }
-});
+/** Guest cancels: a paid stay is refunded in full (see services/booking/cancellation.js). */
+router.delete('/:id', authMiddleware, handle(async (req, res) => {
+    const { booking, refund } = await cancelBooking(req.params.id, { by: 'guest', actorId: req.user.id });
+    res.json({ message: 'Booking cancelled', booking, refund: refund ? 'Refund initiated' : 'No refund (booking not paid or not confirmed)', refundDetail: refund });
+}));
 /** Server-priced payment order for this booking's checkout group. */
 router.post('/:id/checkout', authMiddleware, handle(async (req, res) => {
     res.json(await createCheckout(req.params.id, req.user.id));
@@ -265,12 +180,10 @@ router.post('/:id/checkout', authMiddleware, handle(async (req, res) => {
 
 // Confirm after payment. Requires the Razorpay signature; confirms the whole group.
 router.post('/:id/confirm', authMiddleware, handle(async (req, res) => {
-    const { bookings, newlyConfirmed } = await confirmPayment(req.params.id, req.user.id, {
+    const { bookings } = await confirmPayment(req.params.id, req.user.id, {
         paymentId: req.body.paymentId, orderId: req.body.orderId, signature: req.body.signature,
     });
-    const fresh = bookings.filter((b) => newlyConfirmed.includes(String(b._id)));
-    await notifyConfirmed(fresh);
-    await bookingsConfirmed(fresh, req.user.id);
+    // confirmPayment queues the emails and the inventory event (idempotently) for the whole order
     res.json({ message: 'Booking confirmed', booking: bookings[0], bookings });
 }));
 
@@ -312,12 +225,9 @@ router.post('/:id/payment-failed', authMiddleware, async (req, res, next) => {
 
 // Confirm all bookings paid in one order (multi-room / co-living). Signature required.
 router.post('/:id/confirm-payment-order', authMiddleware, handle(async (req, res) => {
-    const { bookings, newlyConfirmed } = await confirmPayment(req.params.id, req.user.id, {
+    const { bookings } = await confirmPayment(req.params.id, req.user.id, {
         paymentId: req.body.paymentId, orderId: req.body.orderId, signature: req.body.signature,
     });
-    const fresh = bookings.filter((b) => newlyConfirmed.includes(String(b._id)));
-    await notifyConfirmed(fresh);
-    await bookingsConfirmed(fresh, req.user.id);
     res.json({
         message: 'All bookings confirmed successfully',
         bookings,
@@ -336,20 +246,14 @@ router.post('/cleanup-expired', async (req, res, next) => {
     }
 });
 
-router.patch('/:id/reject', authMiddleware, async (req, res, next) => {
-    try {
-        const booking = await bookingSchema.findById(req.params.id).populate('listing');
-        if (!booking) return res.status(404).json({ error: 'bookingSchema not found' });
-        if (!booking.listing.owner.equals(req.user.id)) {
-            return res.status(403).json({ error: 'Not authorized' });
-        }
-        booking.status = 'cancelled';
-        await booking.save();
-        await bookingsReleased([booking], 'rejected');
-        res.json({ message: 'bookingSchema rejected' });
-    } catch (err) {
-        next(err);
-    }
-});
+/**
+ * Host cancels a hold or a confirmed stay. There is deliberately no "approve":
+ * a booking is confirmed only by its payment, so a host can't mark unpaid
+ * dates as taken. A paid stay is refunded in full and the guest is emailed.
+ */
+router.patch('/:id/reject', authMiddleware, handle(async (req, res) => {
+    const { booking, refund } = await cancelBooking(req.params.id, { by: 'host', actorId: req.user.id });
+    res.json({ message: 'Booking cancelled', booking, refund });
+}));
 
 export default router;
