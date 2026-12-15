@@ -8,6 +8,7 @@ import { MapContainer, TileLayer, Marker } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 import CoLivingPanel from './components/CoLivingPanel';
+import { Amenities } from './components/amenities';
 import { RadarJoin } from './components/StayRadar';
 import ReviewsModal from './components/ReviewsModal';
 import AddReviewForm from './components/AddReviewForm';
@@ -346,14 +347,7 @@ const PropertyDetails = () => {
                             </section>
                         )}
 
-                        {property.tags?.length > 0 && (
-                            <section className="border-b border-ink/10 py-8">
-                                <h2 className="h-section">What this place is like</h2>
-                                <ul className="mt-4 grid grid-cols-2 gap-x-8 gap-y-2.5 text-[15px] text-ink-soft sm:grid-cols-3">
-                                    {property.tags.map((t) => <li key={t} className="capitalize">{t}</li>)}
-                                </ul>
-                            </section>
-                        )}
+                        <Amenities listing={property} />
 
                         {property.coLiving?.enabled && property.beds > 1 && (
                             <section id="coliving" className="scroll-mt-24 border-b border-ink/10 py-8">

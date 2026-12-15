@@ -13,6 +13,14 @@ def test_claims_are_extracted_from_listing_text():
     assert "pool" not in c
 
 
+def test_outdoor_space_is_a_promise_guests_can_check():
+    assert "outdoor_space" in listing_claims({"title": "Flat", "tags": ["Balcony"], "description": ""})
+    assert "outdoor_space" in listing_claims({"title": "Rooftop terrace studio", "tags": [], "description": ""})
+    assert "outdoor_space" not in listing_claims({"title": "Bright studio", "tags": ["WiFi"], "description": "Bright flat"})
+    sig = HeuristicExtractor().extract("The balcony was tiny and dirty, unusable.", 2, ["outdoor_space"])
+    assert sig.claims == {"outdoor_space": "contradicted"}
+
+
 def test_review_confirms_and_contradicts_claims():
     sig = HeuristicExtractor().extract(
         "Loved the location, walking distance to everything. But the wifi kept dropping and was really slow. Host was very helpful.",

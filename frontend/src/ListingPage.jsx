@@ -9,6 +9,7 @@ import TagCount from './components/TagCount';
 
 // Fix for default markers in React Leaflet
 import L from 'leaflet';
+import { KITCHEN_ITEMS, hasKitchen } from './components/amenities';
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
     iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png',
@@ -183,6 +184,7 @@ const ListingPage = () => {
             price: listing.price,
             location: listing.location,
             tags: listing.tags.join(', '),
+            kitchen: listing.kitchen || [],
             description: listing.description || '',
             ownerEmail: listing.owner?.email || JSON.parse(localStorage.getItem('user') || '{}').email || '',
             ownerPhone: listing.owner?.phone || '',
@@ -218,7 +220,8 @@ const ListingPage = () => {
                 body: JSON.stringify({
                     ...form,
                     price: parseInt(form.price, 10),
-                    tags: form.tags.split(',').map(tag => tag.trim()),
+                    tags: form.tags.split(',').map(tag => tag.trim()).filter(Boolean),
+                    kitchen: hasKitchen(form.tags.split(',')) ? form.kitchen || [] : [],
                 }),
             });
 
@@ -723,8 +726,25 @@ const ListingPage = () => {
                                         placeholder="Separate features with commas"
                                     />
                                     <p className="mt-1 text-sm text-gray-500">
-                                        Example: Pet-friendly, Parking, Garden, AC, WiFi
+                                        Example: Pet-friendly, Parking, Balcony, Kitchen, AC, WiFi
                                     </p>
+                                    {hasKitchen(form.tags.split(',')) && (
+                                        <div className="mt-3 rounded-lg border border-gray-200 bg-white p-3">
+                                            <p className="text-sm font-medium text-gray-700">What’s in the kitchen?</p>
+                                            <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Kitchen items">
+                                                {KITCHEN_ITEMS.map(([id, label]) => {
+                                                    const on = (form.kitchen || []).includes(id);
+                                                    return (
+                                                        <button key={id} type="button" aria-pressed={on}
+                                                            onClick={() => setForm((f) => ({ ...f, kitchen: on ? f.kitchen.filter((k) => k !== id) : [...(f.kitchen || []), id] }))}
+                                                            className={`rounded-full border px-3 py-1 text-[13px] transition ${on ? 'border-forest-800 bg-forest-800 text-white' : 'border-gray-300 text-gray-600 hover:border-gray-500'}`}>
+                                                            {label}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    )}
                                 </div>
                             </div>
 

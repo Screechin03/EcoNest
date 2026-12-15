@@ -173,6 +173,25 @@ export const CLAIMS = {
       "huge"
     ]
   },
+  "outdoor_space": {
+    "aspect": "comfort",
+    "label": "Outdoor space",
+    "phrases": [
+      "roof terrace",
+      "balconies",
+      "courtyard",
+      "verandah",
+      "balcony",
+      "terrace",
+      "rooftop",
+      "veranda",
+      "sit-out",
+      "sit out",
+      "garden",
+      "patio",
+      "lawn"
+    ]
+  },
   "comfy_beds": {
     "aspect": "comfort",
     "label": "Comfortable beds",

@@ -28,6 +28,7 @@ CLAIMS: dict[str, tuple[str, str, list[str], list[str]]] = {
     "beach": ("location", "Near the beach", ["beach"], ["beach", "sea", "shore"]),
     "clean": ("cleanliness", "Spotless", ["spotless", "clean", "sanitized", "sanitised", "hygienic"], ["clean", "dirty", "dust", "dusty", "stains", "spotless", "hygiene", "smell"]),
     "spacious": ("comfort", "Spacious", ["spacious", "large", "roomy", "huge"], ["spacious", "cramped", "small", "tiny", "space", "roomy"]),
+    "outdoor_space": ("comfort", "Outdoor space", ["balcony", "balconies", "terrace", "rooftop", "roof terrace", "garden", "patio", "verandah", "veranda", "courtyard", "sit-out", "sit out", "lawn"], ["balcony", "terrace", "rooftop", "garden", "patio", "verandah", "veranda", "courtyard", "sit-out", "lawn", "outdoor", "outside"]),
     "comfy_beds": ("comfort", "Comfortable beds", ["comfortable bed", "king bed", "queen bed", "memory foam", "plush"], ["bed", "beds", "mattress", "pillow", "slept"]),
     "family": ("comfort", "Family friendly", ["family", "kids", "children", "family-friendly"], ["family", "kids", "children", "toddler"]),
     "responsive_host": ("host", "Responsive host", ["responsive", "24/7 support", "self check-in", "self check in", "caretaker", "always available"], ["host", "responded", "responsive", "replied", "check-in", "check in", "caretaker", "helpful"]),

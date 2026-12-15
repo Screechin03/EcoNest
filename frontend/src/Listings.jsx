@@ -6,11 +6,8 @@ import ListingCard from './components/ListingCard';
 import { API_URL } from './config';
 import { formatINR } from './services/aiService';
 import { CLAIMS, listingClaims } from './utils/claims';
+import { AMENITY_GROUPS, SUGGESTED_AMENITIES, KITCHEN_ITEMS, hasKitchen, iconFor, promiseFor } from './components/amenities';
 
-const SUGGESTED_TAGS = [
-    'WiFi', 'AC', '24/7 Power Backup', 'Hot water', 'Kitchen', 'Parking', 'Washing machine', 'Workspace',
-    'Balcony', 'Garden', 'Pet-friendly', 'Near Metro', 'Swimming Pool', 'Gym', 'Gated Community', 'Elevator', 'Family friendly', 'Self check-in',
-];
 const ASPECT_LABEL = { utilities: 'Amenities', location: 'Location', cleanliness: 'The home', comfort: 'The home', host: 'Hosting' };
 const MAX_PHOTOS = 12;
 
@@ -96,6 +93,7 @@ export default function Listings() {
         price: '', beds: 1, baths: 1, coLiving: false, roomPrice: '', ownerEmail: user.email || '', ownerPhone: user.phone || '',
     });
     const [tags, setTags] = useState([]);
+    const [kitchen, setKitchen] = useState([]);
     const [tagDraft, setTagDraft] = useState('');
     const [photos, setPhotos] = useState([]); // [{ file, url }]
     const [dragging, setDragging] = useState(false);
@@ -166,6 +164,7 @@ export default function Listings() {
             fd.append('coLiving[houseRules][]', 'Shared kitchen, clean as you go');
         }
         tags.forEach((t) => fd.append('tags[]', t));
+        if (hasKitchen(tags)) kitchen.forEach((k) => fd.append('kitchen[]', k));
         photos.forEach((p) => fd.append('images', p.file));
         try {
             const res = await fetch(`${API_URL}/listings`, { method: 'POST', headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }, body: fd });
@@ -268,19 +267,46 @@ export default function Listings() {
                         </Section>
 
                         <Section n={4} title="What it offers" hint="Only what works today. A listed amenity that fails costs more than one you left out." done={done.offers}>
-                            <div data-field="tags" className="flex flex-wrap gap-2">
-                                {[...SUGGESTED_TAGS, ...tags.filter((t) => !SUGGESTED_TAGS.includes(t))].map((t) => {
-                                    const on = tags.includes(t);
-                                    return (
-                                        <button key={t} type="button" aria-pressed={on} onClick={() => toggleTag(t)}
-                                            className={`rounded-full border px-3.5 py-1.5 text-sm transition ${on ? 'border-ink bg-ink text-white' : 'border-ink/20 bg-white text-ink-soft hover:border-ink'}`}>
-                                            {t}
-                                        </button>
-                                    );
-                                })}
+                            <div data-field="tags" className="space-y-5">
+                                {[...AMENITY_GROUPS.map(([g, xs]) => [g, xs.map(([name]) => name)]), ...(tags.some((t) => !SUGGESTED_AMENITIES.includes(t)) ? [['Your own', tags.filter((t) => !SUGGESTED_AMENITIES.includes(t))]] : [])].map(([g, names]) => (
+                                    <div key={g}>
+                                        <p className="mb-2 text-[13px] text-ink-muted">{g}</p>
+                                        <div className="flex flex-wrap gap-2">
+                                            {names.map((t) => {
+                                                const on = tags.includes(t);
+                                                const Icon = iconFor(t);
+                                                const promise = promiseFor(t);
+                                                return (
+                                                    <button key={t} type="button" aria-pressed={on} onClick={() => toggleTag(t)} title={promise ? `Guests are asked about “${promise}” after their stay` : undefined}
+                                                        className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm transition ${on ? 'border-ink bg-ink text-white' : 'border-ink/20 bg-white text-ink-soft hover:border-ink'}`}>
+                                                        <Icon size={16} strokeWidth={1.75} aria-hidden /> {t}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                ))}
                             </div>
+                            {hasKitchen(tags) && (
+                                <div className="rounded-xl border border-ink/10 bg-sand-50 p-4">
+                                    <p className="text-sm font-medium text-ink">What’s in the kitchen?</p>
+                                    <p className="mt-0.5 text-[13px] text-ink-muted">Guests cook around what you tick, so tick only what’s there and working.</p>
+                                    <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Kitchen items">
+                                        {KITCHEN_ITEMS.map((item) => {
+                                            const [id, label, Icon] = item;
+                                            const on = kitchen.includes(id);
+                                            return (
+                                                <button key={id} type="button" aria-pressed={on} onClick={() => setKitchen((ks) => (on ? ks.filter((k) => k !== id) : [...ks, id]))}
+                                                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[13px] transition ${on ? 'border-forest-800 bg-forest-800 text-white' : 'border-ink/15 bg-white text-ink-soft hover:border-ink/40'}`}>
+                                                    <Icon size={15} strokeWidth={1.75} aria-hidden /> {label}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            )}
                             <div className="flex gap-2">
-                                <input className="input" value={tagDraft} onChange={(e) => setTagDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(); } }} placeholder="Something else, e.g. Rooftop terrace" maxLength={30} aria-label="Add your own" />
+                                <input className="input" value={tagDraft} onChange={(e) => setTagDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(); } }} placeholder="Something else, e.g. Sea-facing study" maxLength={30} aria-label="Add your own" />
                                 <button type="button" className="btn-secondary shrink-0" onClick={addTag} disabled={!tagDraft.trim()}>Add</button>
                             </div>
                             {errors.tags && <p className="text-[13px] text-clay-700">{errors.tags}</p>}

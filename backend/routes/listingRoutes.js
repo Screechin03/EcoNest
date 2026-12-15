@@ -1,6 +1,6 @@
 import express from 'express';
 import { listingChanged } from '../services/events/inventory.js';
-import listingSchema from '../models/listingModel.js';
+import listingSchema, { KITCHEN_ITEMS } from '../models/listingModel.js';
 import authMiddleware from '../middleware/authMiddleware.js';
 import ownerMiddleware from '../middleware/ownerMiddleware.js';
 import { body, validationResult } from 'express-validator';
@@ -11,6 +11,9 @@ import bookingSchema from '../models/bookingModel.js';
 import { markIndexDirty, getIndex } from '../services/search/searchIndex.js';
 import { apiCache } from '../lib/cache.js';
 import { fidelityFor, rankByFidelity } from '../services/scores/scores.js';
+
+/** Known kitchen items only, once each; a form sends one value as a string, several as an array. */
+const kitchenList = (v) => [...new Set([].concat(v ?? []).map(String))].filter((k) => KITCHEN_ITEMS.includes(k));
 
 // Any write to listings changes stats, search results, insights and the sitemap.
 function onListingsChanged(listingId) {
@@ -60,6 +63,7 @@ router.post(
 
             // Server-managed fields can't be set by the client
             const { isPopular, bookingVersion, owner, _id, createdAt, updatedAt, selfCheckIn, ...fields } = req.body;
+            if ('kitchen' in fields) fields.kitchen = kitchenList(fields.kitchen);
             const listing = new listingSchema({
                 ...fields,
                 images,
@@ -257,6 +261,7 @@ router.put(
 
         try {
             const { owner, _id, createdAt, updatedAt, isPopular, bookingVersion, selfCheckIn, ...updates } = req.body; // server-managed fields stay server-managed; self check-in has its own encrypted endpoint
+            if ('kitchen' in updates) updates.kitchen = kitchenList(updates.kitchen);
             const before = await listingSchema.findById(req.params.id).select('price beds coLiving').lean();
             const listing = await listingSchema.findByIdAndUpdate(req.params.id, updates, { new: true, runValidators: true });
             if (!listing) return res.status(404).json({ error: 'Listing not found' });

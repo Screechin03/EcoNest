@@ -1,5 +1,8 @@
 import mongoose from 'mongoose';
 
+// What a listed kitchen actually has, so "kitchen" isn't vague. Labels live in the frontend.
+export const KITCHEN_ITEMS = ['stove', 'fridge', 'microwave', 'cookware', 'crockery', 'ro_water', 'kettle', 'mixer', 'toaster', 'dishwasher'];
+
 const listingSchema = new mongoose.Schema({
     title: { type: String, required: true },
     description: String,
@@ -17,6 +20,7 @@ const listingSchema = new mongoose.Schema({
     baths: { type: Number, default: 1 },
     area_size: { type: String }, // Format like "5×7 m²" (renamed from area to avoid conflict)
     isPopular: { type: Boolean, default: false }, // Flag for popular listings
+    kitchen: [{ type: String, enum: KITCHEN_ITEMS }], // what the kitchen has, when the home lists one
     // Self check-in: arrival instructions (door code, key box, wifi), encrypted, shown to a guest only once the host approves their IDs
     selfCheckIn: {
         enabled: { type: Boolean, default: false },
