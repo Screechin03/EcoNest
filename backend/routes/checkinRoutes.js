@@ -1,4 +1,5 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import multer from 'multer';
 import authMiddleware from '../middleware/authMiddleware.js';
 import CheckIn from '../models/checkInModel.js';
@@ -36,7 +37,8 @@ router.get('/host', handle(async (req, res) => {
 
 /** Host: self check-in instructions for one home (decrypted only for its owner). */
 router.get('/listing/:listingId/self-checkin', handle(async (req, res) => {
-    const l = await Listing.findOne({ _id: req.params.listingId, owner: req.user._id }).select('+selfCheckIn.instructions selfCheckIn').lean().catch(() => null);
+    if (!mongoose.isValidObjectId(req.params.listingId)) throw new CheckInError(404, 'Home not found');
+    const l = await Listing.findOne({ _id: req.params.listingId, owner: req.user._id }).select('+selfCheckIn.instructions').lean();
     if (!l) throw new CheckInError(404, 'Home not found');
     const text = unseal(l.selfCheckIn?.instructions);
     res.json({ enabled: Boolean(l.selfCheckIn?.enabled), instructions: text ?? '', unreadable: text === null, updatedAt: l.selfCheckIn?.updatedAt || null });

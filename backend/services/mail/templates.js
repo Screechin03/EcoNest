@@ -2,7 +2,7 @@
 const esc = (s = '') => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 const day = (d) => new Date(d).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
-const site = () => process.env.FRONTEND_URL || 'https://boulevard-frontend.onrender.com';
+const site = () => process.env.FRONTEND_URL || 'https://econest-frontend.onrender.com';
 
 function layout(title, body) {
     return `<!doctype html><html><body style="margin:0;background:#FBF9F4;font-family:Inter,Segoe UI,Helvetica,Arial,sans-serif;color:#1C2321">

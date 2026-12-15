@@ -5,8 +5,6 @@ import HomePage from './HomePage.jsx'
 import { RedirectIfAuthenticated, ProtectedRoute } from './utils/AuthUtils.jsx'
 import Footer from './components/Footer.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
-// Import navigation handler to fix "not found" errors
-import './utils/navigationHandler.js'
 
 // Route-level code splitting: the home page ships in the main bundle; every
 // other page (maps, date pickers, payments) loads on demand.

@@ -1,6 +1,7 @@
 import express from 'express';
 import Newsletter from '../models/newsletterModel.js';
 import { body, validationResult } from 'express-validator';
+import adminOnly from '../middleware/adminOnly.js';
 
 const router = express.Router();
 
@@ -110,8 +111,8 @@ router.post('/unsubscribe',
     }
 );
 
-// Get newsletter statistics (optional - for admin)
-router.get('/stats', async (req, res, next) => {
+// Newsletter statistics, including subscribers' addresses: admin only
+router.get('/stats', adminOnly, async (req, res, next) => {
     try {
         const totalSubscribers = await Newsletter.countDocuments({ isActive: true });
         const totalSubscriptions = await Newsletter.countDocuments();

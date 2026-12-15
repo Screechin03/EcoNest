@@ -155,13 +155,13 @@ router.get('/:id', authMiddleware, async (req, res, next) => {
         }
 
         // Check if user owns this booking or is the property owner
-        if (!booking.user._id.equals(req.user.id) && !booking.listing.owner._id.equals(req.user.id)) {
+        if (!booking.user?._id.equals(req.user.id) && !booking.listing?.owner?._id.equals(req.user.id)) {
             return res.status(403).json({ error: 'Not authorized' });
         }
 
         // The host's email is for guests with a confirmed stay, not for holds.
         const out = booking.toObject();
-        if (out.status !== 'confirmed') delete out.listing.owner.email;
+        if (out.status !== 'confirmed' && out.listing?.owner) delete out.listing.owner.email;
         res.json(out);
     } catch (err) {
         next(err);

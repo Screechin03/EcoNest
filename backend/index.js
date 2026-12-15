@@ -136,7 +136,9 @@ app.use('/api/scores', scoreRoutes);
 app.use('/api/checkin', checkinRoutes);
 
 app.use((err, req, res, next) => {
-    const status = err.status || 500;
+    // A malformed id in a URL is a link to nothing, not a server fault
+    if (err.name === 'CastError' && err.kind === 'ObjectId') return res.status(404).json({ error: 'Not found', requestId: req.id });
+    const status = err.status || (err.name === 'ValidationError' || err.name === 'CastError' ? 400 : 500);
     if (status >= 500) logger.error('Unhandled error', { reqId: req.id, error: err.message, stack: err.stack });
     res.status(status).json({ error: status >= 500 && process.env.NODE_ENV === 'production' ? 'Server error' : err.message, requestId: req.id });
 });

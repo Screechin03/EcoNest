@@ -13,5 +13,5 @@ export const API_URL = envUrl
         : PRODUCTION_API;
 
 // Public site URL used for canonical links and structured data.
-export const SITE_URL = (import.meta.env?.VITE_SITE_URL || 'https://boulevard-frontend.onrender.com').replace(/\/$/, '');
+export const SITE_URL = (import.meta.env?.VITE_SITE_URL || 'https://econest-frontend.onrender.com').replace(/\/$/, '');
 export const SITE_NAME = 'Boulevard';

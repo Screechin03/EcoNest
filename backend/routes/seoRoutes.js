@@ -4,7 +4,7 @@ import { isDbReady } from '../config/db.js';
 import { apiCache } from '../lib/cache.js';
 
 const router = express.Router();
-const SITE_URL = (process.env.FRONTEND_URL || 'https://boulevard-frontend.onrender.com').replace(/\/$/, '');
+const SITE_URL = (process.env.FRONTEND_URL || 'https://econest-frontend.onrender.com').replace(/\/$/, '');
 
 const STATIC_PAGES = [
     { path: '/', changefreq: 'daily', priority: '1.0' },

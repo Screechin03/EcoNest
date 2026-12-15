@@ -9,4 +9,4 @@ Disallow: /booking-summary
 Disallow: /createListing
 Disallow: /login-test.html
 
-Sitemap: https://boulevard-frontend.onrender.com/sitemap.xml
+Sitemap: https://econest-frontend.onrender.com/sitemap.xml

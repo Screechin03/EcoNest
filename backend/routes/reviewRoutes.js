@@ -12,6 +12,7 @@ const router = express.Router();
 router.get('/listing/:listingId', async (req, res) => {
     try {
         const { listingId } = req.params;
+        if (!mongoose.isValidObjectId(listingId)) return res.status(404).json({ message: 'Listing not found' });
         const { page = 1, limit = 10, sort = 'recent' } = req.query;
 
         let sortOption = { createdAt: -1 }; // Default: most recent first
@@ -226,6 +227,7 @@ router.post('/', authMiddleware, async (req, res) => {
 router.post('/:reviewId/helpful', authMiddleware, async (req, res) => {
     try {
         const { reviewId } = req.params;
+        if (!mongoose.isValidObjectId(reviewId)) return res.status(404).json({ message: 'Review not found' });
 
         const review = await Review.findByIdAndUpdate(
             reviewId,

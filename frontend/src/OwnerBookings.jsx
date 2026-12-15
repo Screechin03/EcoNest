@@ -92,9 +92,11 @@ function SelfCheckInPanel({ home, api }) {
     useEffect(() => {
         let live = true;
         setD(null); setState({ status: 'idle', error: '' });
-        api(`/checkin/listing/${home._id}/self-checkin`).then((x) => { if (!live) return; setD(x); setText(x.instructions); setOn(x.enabled); }).catch(() => live && setD({ enabled: false, instructions: '' }));
+        api(`/checkin/listing/${home._id}/self-checkin`).then((x) => { if (!live) return; setD(x); setText(x.instructions); setOn(x.enabled); }).catch((e) => live && setState({ status: 'failed', error: e.message }));
         return () => { live = false; };
     }, [api, home._id]);
+    // Never show an empty form when loading failed: saving it would erase the real instructions
+    if (state.status === 'failed') return <p role="alert" className="rounded-xl border border-ink/10 bg-white p-5 text-sm text-clay-700">Couldn’t load your self check-in instructions. Refresh to try again.</p>;
     if (!d) return <div className="h-40 animate-pulse rounded-xl bg-sand-100" />;
     const dirty = text !== d.instructions || on !== d.enabled;
     const save = async () => {

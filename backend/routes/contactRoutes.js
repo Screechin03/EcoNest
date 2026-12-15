@@ -1,7 +1,7 @@
 import express from 'express';
 import { sendEmail } from '../utils/email.js';
 import Contact from '../models/contactModel.js';
-import authMiddleware from '../middleware/authMiddleware.js';
+import adminOnly from '../middleware/adminOnly.js';
 import { rateLimit } from '../lib/rateLimiter.js';
 
 const router = express.Router();
@@ -52,13 +52,6 @@ router.post('/submit', submitLimit, async (req, res, next) => {
         next(err);
     }
 });
-
-/** Contact submissions hold visitors' names, emails and messages: only the ADMIN_EMAIL account may read them. */
-const adminOnly = [authMiddleware, (req, res, next) => {
-    const admin = (process.env.ADMIN_EMAIL || '').toLowerCase();
-    if (!admin || req.user.email?.toLowerCase() !== admin) return res.status(403).json({ error: 'Not authorized' });
-    next();
-}];
 
 /**
  * @route   GET /api/contact/admin
