@@ -47,7 +47,7 @@ The best possible top-20 score is 0.921.
 ```bash
 cd scorer
 uv sync --group dev
-uv run pytest -q                                   # 18 tests, incl. frontend claim-vocabulary sync
+uv run pytest -q                                   # includes the check that the frontend's promise list matches
 uv run python -m boulevard_scorer run              # read new reviews with the local model, then score
 uv run python -m boulevard_scorer score            # re-score only, no model calls
 uv run python -m boulevard_scorer serve            # keep running; the API nudges it on new feedback

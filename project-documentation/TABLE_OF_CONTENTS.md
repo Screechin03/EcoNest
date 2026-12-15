@@ -38,4 +38,4 @@ This folder contains all the documentation for the Boulevard (formerly EcoNest) 
 - [Frontend README](FRONTEND_README.md) - Original README from the React+Vite frontend project
 
 ## Original Project README
-- [README](README.md) - Original project README file
+- [README](README.md) - Original project README file (the current one is [in the repository root](../README.md))

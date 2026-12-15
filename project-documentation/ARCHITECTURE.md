@@ -53,7 +53,7 @@ A multi-step, tool-using agent. Say "book a quiet stay in Delhi under ₹8k from
 - **Tools** (`services/ai/agentTools.js`): `search_stays`, `get_stay_details`, `check_availability`, `hold_booking`. The UI renders each tool's `card` (stay list, hold card) and shows a "What Nest did" trace.
 - **Human in the loop:** the agent can only *hold*. It cannot pay. The guest reviews and pays on `/checkout/:id`, and the same link is emailed. Holds cost nothing and expire on their own.
 - **Two planners, one toolset:**
-  - With `ANTHROPIC_API_KEY`: a Claude tool loop (`claude-opus-5-5`, Messages API, manual loop, at most 8 steps). Responses are echoed back unchanged, and server-side refusal fallback is on. It uses the same circuit breaker as the concierge.
+  - With `GEMINI_API_KEY` or `ANTHROPIC_API_KEY`: a model tool loop. Gemini is tried first by default (`AI_PROVIDERS`). On Claude: a Claude tool loop (`claude-opus-5-5`, Messages API, manual loop, at most 8 steps). Responses are echoed back unchanged, and server-side refusal fallback is on. It uses the same circuit breaker as the concierge.
   - Without a key, or when the breaker is open: a deterministic planner that parses dates ("next weekend", "5–8 jan", "for 3 nights"), budget, city and "single room", and handles follow-ups like "book the second one".
 - **Sessions** live in Mongo (`AgentSession`, 24 h TTL) and are bound to the user who started them.
 - **Safety:** tool results (host descriptions, reviews) are marked as data, not instructions. Per-user rate limit. Only signed-in guest accounts can hold.
@@ -201,6 +201,15 @@ Guests send their government IDs before arrival; the host checks them and can le
 | Aadhaar | The guest page asks for the masked Aadhaar only, as UIDAI advises. |
 
 `DATA_ENCRYPTION_KEY` encrypts the instructions. If it's unset, the key comes from `JWT_SECRET`, so **set `DATA_ENCRYPTION_KEY` before you rotate `JWT_SECRET`**, or hosts must re-enter their instructions (the page says so when this happens).
+
+## 17. Amenities and promises
+
+- A listing's amenities are shown in groups (essentials, kitchen and laundry, outdoors, the building, good for). Hosts who pick Kitchen say what's in it; the API keeps only items from `KITCHEN_ITEMS`.
+- A tick marks amenities the scorer checks. The frontend decides this with `claims.js`, generated from the scorer's `claims.py`, so the host's preview and the score always agree. Balconies, terraces and gardens count as the "Outdoor space" promise.
+
+## 18. Direct links
+
+Emails link straight to pages such as `/booking/:id/check-in`. A static host without a rewrite rule answers those with `404.html`, so the build (`frontend/scripts/spa-fallback.mjs`) makes that file the app itself and the right page opens. The status is still 404, so add the rewrite rule from the main README for search engines.
 
 ## Tests
 

@@ -1,12 +1,16 @@
-# React + Vite
+# Boulevard frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React 19, Vite 6, Tailwind 3 and react-router 7.
 
-Currently, two official plugins are available:
+```bash
+npm install
+npm run dev       # http://localhost:5173, expects the API on http://localhost:8000
+npm run build     # writes dist/, including 404.html (the app itself) and sitemap.xml
+npm run lint
+```
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+- **Pages** are in `src/*.jsx`, with routes in `src/App.jsx`. Shared parts are in `src/components/`.
+- **`src/utils/claims.js` is generated** from the scorer's list of promises. Don't edit it by hand; see [`scorer/README.md`](../scorer/README.md).
+- **Build settings:** `VITE_API_BASE_URL` and `VITE_SITE_URL` (see `.env.example`).
 
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+Setup, routes and deployment are in the [main README](../README.md).
